@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مساعد سطح المكتب — وكيل ذكاء اصطناعي لويندوز</title>
+<meta name="description" content="مساعد سطح المكتب: تطبيق ويندوز يتحكم في جهازك — أوامر طرفية، ملفات، فأرة، صوت، و5 مزوّدات ذكاء.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0d0b;--panel:#121612;--panel2:#181d18;--line:#232a23;--ink:#e9e8e1;--muted:#8b9087;--accent:#2fbf8a;--accent2:#0f6b4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;line-height:1.8;-webkit-font-smoothing:antialiased}
+.wrap{max-width:900px;margin:0 auto;padding:0 20px}
+a{color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600}
+.mark{width:34px;height:34px;border-radius:10px;background:var(--accent2);display:grid;place-items:center}
+.mark svg{width:19px;height:19px;stroke:#dff5ea;fill:none;stroke-width:1.8;stroke-linecap:round}
+.btn{display:inline-block;text-decoration:none;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:12px;padding:11px 20px;font-size:14.5px;transition:transform .12s,border-color .15s}
+.btn:hover{border-color:var(--accent)}
+.btn:active{transform:scale(.97)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#04150f;font-weight:600}
+.hero{padding:52px 0 34px;text-align:center}
+h1{font-size:clamp(30px,6vw,48px);line-height:1.3;margin:0 0 12px;font-weight:700}
+.lead{color:var(--muted);font-size:16px;max-width:620px;margin:0 auto 26px}
+.meta{color:var(--muted);font-size:12.5px;margin-top:10px}
+h2{font-size:20px;margin:0 0 16px;font-weight:600}
+section{padding:34px 0}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.step,.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.step b{display:block;margin-bottom:6px;font-weight:600}
+.step span,.card span{color:var(--muted);font-size:13.5px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.card b{display:block;margin-bottom:6px;font-weight:600;font-size:15px}
+.preview{background:var(--panel);border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.pv-head{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.pv-body{padding:18px;display:flex;flex-direction:column;gap:10px}
+.mock{max-width:80%;padding:10px 14px;border-radius:14px;font-size:14px;line-height:1.75}
+.mock.u{align-self:flex-start;background:var(--panel2);border:1px solid var(--line)}
+.mock.b{align-self:flex-end;background:#0f1a15;border:1px solid #1c3529}
+.note{font-size:12.5px;color:var(--muted);padding:10px 16px;border-top:1px solid var(--line)}
+footer{border-top:1px solid var(--line);margin-top:20px;padding:26px 0 40px;color:var(--muted);font-size:13.5px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+footer a{text-decoration:none;border-bottom:1px solid var(--line)}
+@media(max-width:700px){.steps,.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="brand"><span class="mark"><svg viewBox="0 0 24 24"><path d="M5 5h9l5 5v9H5z"/><path d="M9 13h6M9 16h4"/></svg></span> مساعد سطح المكتب</div>
+  <a class="btn pri" href="https://github.com/haiderbyte/desktop-agent/releases/download/v2.0.0/DazaiDesktop.exe">تحميل للتطبيق</a>
+</header>
+<section class="hero">
+  <h1>مساعد ذكاء اصطناعي يعمل من جهازك</h1>
+  <p class="lead">تطبيق ويندوز خفيف (~15 ميجا) يتحدث العربية، ويتحكم بجهازك: ينفذ أوامر الطرفية، يقرأ ويكتب الملفات، يحرّك الفأرة، يلتقط الشاشة، ويشتغل مع 5 مزوّدات ذكاء.</p>
+  <a class="btn pri" href="https://github.com/haiderbyte/desktop-agent/releases/download/v2.0.0/DazaiDesktop.exe">تحميل DazaiDesktop.exe — ويندوز 64</a>
+  <div class="meta">الإصدار 2.0 · ملف واحد، بدون تثبيت · إعداداتك تبقى بين التحديثات</div>
+</section>
+<section>
+  <h2>كيف تشتغل</h2>
+  <div class="steps">
+    <div class="step"><b>1. نزّل وشغّل</b><span>يفتح ملف DazaiDesktop.exe نافذة التطبيق مباشرة.</span></div>
+    <div class="step"><b>2. اربط مزوّدك</b><span>من الإعدادات: اختر Google Gemini (مجاني) أو OpenRouter أو Groq أو OpenAI أو Claude، والصق المفتاح.</span></div>
+    <div class="step"><b>3. اطلب</b><span>اكتب أو تكلم: «اعرض لي ملفات سطح المكتب»، «شغّل الحاسبة»، «اصنع مجلد وأعد ترتيب تنزيلاتي».</span></div>
+  </div>
+</section>
+<section>
+  <h2>المزايا</h2>
+  <div class="grid">
+    <div class="card"><b>أدوات حقيقية</b><span>أوامر PowerShell، قراءة وكتابة ملفات، عرض المجلدات — مع موافقة قبل أي أمر.</span></div>
+    <div class="card"><b>تحكم بالفأرة</b><span>تحريك المؤشر، الضغط، وكتابة النص في نافذة أخرى.</span></div>
+    <div class="card"><b>5 مزوّدات ذكاء</b><span>Gemini، OpenRouter، Groq، OpenAI، Claude — لكلٍّ مفتاحه في مكان واحد.</span></div>
+    <div class="card"><b>قدرات النماذج</b><span>يعرض قائمة نماذج حسابك ويوضح: يدعم الأدوات؟ يدعم الملفات؟</span></div>
+    <div class="card"><b>4 سمات</b><span>ليلي، غابة، ورقي، أزرق — تغيير فوري للواجهة.</span></div>
+    <div class="card"><b>مرفقات وصوت</b><span>اسحب ملفًا على المحادثة، أو تكلم بالأمر الصوتي.</span></div>
+  </div>
+</section>
+<section>
+  <h2>معاينة الواجهة</h2>
+  <div class="preview">
+    <div class="pv-head"><span>مساعد سطح المكتب</span><span>الإعدادات · محادثة جديدة</span></div>
+    <div class="pv-body">
+      <div class="mock u">اعرض لي ملفات سطح المكتب</div>
+      <div class="mock b">سأعرض محتويات مجلد سطح المكتب الآن…</div>
+      <div class="mock u">اصنع مجلد اسمه «مشاريع» وحط فيه خطتي.txt</div>
+      <div class="mock b">أنشأت المجلد وكتبت الملف. تحب أفتحه؟</div>
+    </div>
+    <div class="note">هذه معاينة توضيحية لشكل المحادثة، وليست لقطة شاشة حقيقية.</div>
+  </div>
+</section>
+<footer>
+  <div>التحميل: <a href="https://github.com/haiderbyte/desktop-agent/releases/tag/v2.0.0">صفحة الإصدار 2.0</a></div>
+  <div>المصدر: <a href="https://github.com/haiderbyte/desktop-agent">haiderbyte/desktop-agent</a></div>
+</footer>
+</div>
+</body>
+</html>
