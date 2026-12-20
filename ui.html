@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مساعد سطح المكتب</title>
+<style>
+:root[data-theme="midnight"]{--bg:#0c0e0c;--panel:#131612;--panel2:#1a1e1a;--line:#242a24;--ink:#e9e8e1;--muted:#8b9087;--accent:#2fbf8a}
+:root[data-theme="forest"]{--bg:#0b1512;--panel:#10201b;--panel2:#152a24;--line:#1e3a32;--ink:#e6f1ec;--muted:#88a49a;--accent:#57d3a4}
+:root[data-theme="paper"]{--bg:#f5f2ea;--panel:#fffdf7;--panel2:#f1ede1;--line:#e0d9c8;--ink:#1c1b16;--muted:#7c7566;--accent:#0f6b4f}
+:root[data-theme="night"]{--bg:#0e0f14;--panel:#161822;--panel2:#1c2030;--line:#262b3d;--ink:#e6e7ef;--muted:#8a90a8;--accent:#7c9cff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font-family:"Segoe UI","IBM Plex Sans Arabic",system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600}
+.dot{width:28px;height:28px;border-radius:9px;background:var(--accent);display:grid;place-items:center;color:#04150f;font-weight:700;font-size:14px}
+.hd-actions{display:flex;gap:8px}
+button{font-family:inherit;cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:10px;padding:8px 14px;font-size:14px;transition:transform .1s,border-color .15s}
+button:hover{border-color:var(--accent)}
+button:active{transform:scale(.97)}
+button.pri{background:var(--accent);border-color:var(--accent);color:#04150f;font-weight:600}
+main{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:78%;padding:12px 16px;border-radius:16px;white-space:pre-wrap;line-height:1.75;font-size:15px}
+.msg.user{align-self:flex-start;background:var(--panel2);border:1px solid var(--line)}
+.msg.bot{align-self:flex-end;background:var(--panel);border:1px solid var(--line)}
+.msg .att{font-size:12px;color:var(--muted);margin-top:6px}
+.tool{align-self:center;font-size:12.5px;color:var(--muted);border:1px dashed var(--line);border-radius:10px;padding:6px 12px}
+footer{border-top:1px solid var(--line);background:var(--panel);padding:12px 18px}
+.inputrow{display:flex;gap:10px;align-items:flex-end}
+textarea{flex:1;min-height:46px;max-height:140px;resize:none;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:11px 14px;font:inherit;font-size:15px;outline:none}
+textarea:focus{border-color:var(--accent)}
+.chips{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+.chip.on{color:var(--accent);border-color:var(--accent)}
+.chip button{all:unset;cursor:pointer;font-size:13px}
+#mic.on{background:#c0392b;border-color:#c0392b;color:#fff}
+.drawer{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:flex-end}
+.drawer.open{display:flex}
+.sheet{width:min(460px,100%);height:100%;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:20px}
+.sheet h2{margin:0 0 14px;font-size:18px}
+label{display:block;font-size:13px;color:var(--muted);margin:16px 0 6px}
+input,select{width:100%;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:14px;outline:none}
+input:focus,select:focus{border-color:var(--accent)}
+.provs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+.prov{padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);text-align:center;font-size:13.5px;cursor:pointer}
+.prov.on{border-color:var(--accent);color:var(--accent)}
+.themes{display:flex;gap:10px;margin-top:8px}
+.sw{width:46px;height:46px;border-radius:12px;border:2px solid var(--line);cursor:pointer}
+.sw.on{border-color:var(--accent)}
+.hint{font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.7}
+.close{float:left}
+.caps{display:flex;gap:6px;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot">د</span> مساعد سطح المكتب</div>
+  <div class="hd-actions">
+    <button id="newChat">محادثة جديدة</button>
+    <button id="openSettings">الإعدادات</button>
+  </div>
+</header>
+<main id="chat"></main>
+<footer>
+  <div class="inputrow">
+    <button id="mic" title="أمر صوتي">🎙</button>
+    <textarea id="box" placeholder="اكتب أمرك… مثال: افتح المفكرة أو ابحث لي عن ملف"></textarea>
+    <button class="pri" id="send">إرسال</button>
+  </div>
+  <div class="chips" id="files"></div>
+</footer>
+
+<div class="drawer" id="drawer">
+  <div class="sheet">
+    <button class="close" id="closeSettings">إغلاق</button>
+    <h2>الإعدادات</h2>
+
+    <label>المزوّد</label>
+    <div class="provs" id="provs"></div>
+
+    <label id="keyLabel">مفتاح API</label>
+    <input id="key" type="password" placeholder="الصق المفتاح هنا" autocomplete="off">
+    <div class="hint" id="keyHint"></div>
+
+    <label>النموذج</label>
+    <select id="model"></select>
+    <div class="caps" id="caps"></div>
+    <button id="refresh" style="margin-top:8px">تحديث قائمة النماذج</button>
+
+    <label>السمة</label>
+    <div class="themes" id="themes"></div>
+
+    <button class="pri" id="save" style="margin-top:20px;width:100%">حفظ</button>
+    <div class="hint" id="saved"></div>
+  </div>
+</div>
+
+<script>
+var S = {state:null, provider:"gemini", model:"", files:[]};
+var $ = function(id){return document.getElementById(id)};
+var chat = $("chat");
+
+function el(tag, cls, text){var e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e}
+function addMsg(who, text, files){
+  var m = el("div","msg "+who); m.appendChild(el("div",null,text));
+  if(files && files.length){ var a=el("div","att","📎 "+files.map(function(f){return f.name}).join("، ")); m.appendChild(a); }
+  chat.appendChild(m); chat.scrollTop = chat.scrollHeight;
+}
+function addTool(t){
+  chat.appendChild(el("div","tool","⚙ "+t.name+(t.args&&t.args.command?" — "+t.args.command:"")));
+  chat.scrollTop = chat.scrollHeight;
+}
+function setTheme(t){document.documentElement.setAttribute("data-theme", t)}
+
+async function loadState(){
+  var r = await fetch("/api/state"); var d = await r.json();
+  S.state = d; var cfg = d.cfg;
+  S.provider = cfg.provider || "gemini";
+  S.model = cfg.model || "";
+  setTheme(cfg.theme || "midnight");
+  renderProviders(); renderThemes(); fillKey(); loadModels();
+}
+function renderProviders(){
+  var box = $("provs"); box.innerHTML="";
+  Object.keys(S.state.providers).forEach(function(id){
+    var p = S.state.providers[id];
+    var b = el("div","prov"+(id===S.provider?" on":""), p.name);
+    b.onclick = function(){ S.provider = id; S.model=""; renderProviders(); fillKey(); $("keyHint").textContent = "خذ المفتاح من: " + p.key_url; loadModels(); };
+    box.appendChild(b);
+  });
+  $("keyLabel").textContent = "مفتاح " + S.state.providers[S.provider].name;
+  $("keyHint").textContent = "خذ المفتاح من: " + S.state.providers[S.provider].key_url;
+}
+function fillKey(){ $("key").value = (S.state.cfg.keys||{})[S.provider] || ""; }
+function renderThemes(){
+  var names = {midnight:"#0c0e0c", forest:"#10201b", paper:"#f5f2ea", night:"#161822"};
+  var box = $("themes"); box.innerHTML="";
+  Object.keys(names).forEach(function(t){
+    var sw = el("div","sw"+(t===(S.state.cfg.theme||"midnight")?" on":""));
+    sw.style.background = names[t];
+    sw.title = t;
+    sw.onclick = function(){ setTheme(t); S.state.cfg.theme = t; document.querySelectorAll(".sw").forEach(function(x){x.classList.remove("on")}); sw.classList.add("on"); };
+    box.appendChild(sw);
+  });
+}
+async function loadModels(){
+  var sel = $("model"); sel.innerHTML = '<option value="">… جاري التحميل</option>';
+  var r = await fetch("/api/models?provider=" + encodeURIComponent(S.provider));
+  var d = await r.json();
+  var list = d.models || [];
+  sel.innerHTML = "";
+  if(!list.length){ sel.innerHTML = '<option value="">(لا نماذج — تأكد من المفتاح)</option>'; $("caps").innerHTML=""; if(d.error) $("keyHint").textContent = "خطأ: " + d.error; return; }
+  list.forEach(function(m){
+    var o = document.createElement("option"); o.value=m.id; o.textContent = m.name + (m.tools?" · أدوات":"") + (m.files?" · ملفات":"");
+    sel.appendChild(o);
+  });
+  if(S.model && list.some(function(m){return m.id===S.model})) sel.value = S.model;
+  S.models = list; renderCaps();
+}
+function renderCaps(){
+  var m = (S.models||[]).find(function(x){return x.id === $("model").value});
+  var c = $("caps"); c.innerHTML="";
+  if(!m) return;
+  var a = el("span","chip"+(m.tools?" on":""), m.tools? "✓ يدعم الأدوات" : "✗ ما يدعم الأدوات");
+  var b = el("span","chip"+(m.files?" on":""), m.files? "✓ يدعم الملفات/الصور" : "✗ ما يدعم الملفات");
+  c.appendChild(a); c.appendChild(b);
+}
+$("model").onchange = function(){ S.model = this.value; renderCaps(); };
+
+$("openSettings").onclick = function(){ $("drawer").classList.add("open") };
+$("closeSettings").onclick = function(){ $("drawer").classList.remove("open") };
+$("refresh").onclick = loadModels;
+$("save").onclick = async function(){
+  var keys = {}; keys[S.provider] = $("key").value.trim();
+  var cfg = {provider:S.provider, model:$("model").value, theme:S.state.cfg.theme, keys:keys};
+  var r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(cfg)});
+  var d = await r.json();
+  S.state.cfg = d.cfg; $("saved").textContent = "تم الحفظ ✓"; setTimeout(function(){$("saved").textContent=""},2000);
+};
+$("newChat").onclick = async function(){ await fetch("/api/reset",{method:"POST"}); chat.innerHTML=""; };
+
+$("send").onclick = send;
+$("box").addEventListener("keydown", function(e){
+  if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); send(); }
+});
+async function send(){
+  var text = $("box").value.trim();
+  if(!text && !S.files.length) return;
+  addMsg("user", text, S.files);
+  $("box").value = "";
+  var files = S.files; S.files = []; renderFiles();
+  var r = await fetch("/api/chat", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({text:text, files:files})});
+  var d = await r.json();
+  (d.tools||[]).forEach(addTool);
+  addMsg("bot", d.reply || "");
+}
+function renderFiles(){
+  var box = $("files"); box.innerHTML="";
+  S.files.forEach(function(f,i){
+    var c = el("span","chip on","📎 "+f.name);
+    var x = el("button",null,"✕"); x.onclick = function(){ S.files.splice(i,1); renderFiles(); };
+    c.appendChild(x); box.appendChild(c);
+  });
+}
+var fileInput = document.createElement("input"); fileInput.type="file"; fileInput.multiple=true;
+fileInput.onchange = function(){
+  Array.from(fileInput.files).forEach(function(f){
+    var rd = new FileReader();
+    rd.onload = function(){
+      var res = String(rd.result); var b64 = res.slice(res.indexOf(",")+1);
+      S.files.push({name:f.name, mime:f.type||"text/plain", data:b64});
+      renderFiles();
+    };
+    rd.readAsDataURL(f);
+  });
+  fileInput.value = "";
+};
+document.addEventListener("dragover", function(e){ e.preventDefault(); });
+document.addEventListener("drop", function(e){ e.preventDefault(); fileInput.files = e.dataTransfer.files; fileInput.onchange(); });
+var addBtn = el("button",null,"📎 أرفق ملف"); addBtn.onclick = function(){ fileInput.click(); };
+$("files").after(addBtn);
+
+var recog = null;
+try {
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(SR){
+    recog = new SR(); recog.lang = "ar-YE"; recog.continuous = false; recog.interimResults = false;
+    recog.onresult = function(e){ $("box").value = ($("box").value + " " + e.results[0][0].transcript).trim(); };
+    recog.onend = function(){ $("mic").classList.remove("on"); };
+    recog.onerror = function(){ $("mic").classList.remove("on"); };
+  }
+} catch(e){}
+$("mic").onclick = function(){
+  if(!recog){ alert("الأمر الصوتي غير مدعوم في نافذة التطبيق هذه"); return; }
+  if($("mic").classList.contains("on")){ recog.stop(); $("mic").classList.remove("on"); }
+  else { $("mic").classList.add("on"); recog.start(); }
+};
+
+addMsg("bot","مرحبًا! أنا مساعدك على هذا الجهاز — أفتح ملفاتك، أنفّذ أوامر، وأتحكم بالفأرة. ابدأ بالإعدادات وحط مفتاح المزوّد.");
+loadState();
+</script>
+</body>
+</html>
