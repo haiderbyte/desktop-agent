@@ -24,6 +24,59 @@ from app.telegram_bot import TelegramBot
 
 VERSION = "3.0.0"
 
+# سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
+# ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
+UI_BOOT_SCRIPT = """<script>
+(function(){
+  var TOKEN = '';
+  try {
+    var m = (location.hash || '').match(/[#&]t=([^&]+)/);
+    if (m) {
+      TOKEN = decodeURIComponent(m[1]);
+      try { sessionStorage.setItem('dd_token', TOKEN); } catch(e){}
+      try { history.replaceState(null, '', location.pathname + location.search); } catch(e){}
+    } else {
+      TOKEN = sessionStorage.getItem('dd_token') || '';
+    }
+  } catch(e) {}
+  var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  if (nativeFetch) {
+    window.fetch = function(input, init){
+      init = init || {};
+      try {
+        var h = new Headers(init.headers || {});
+        h.set('X-Auth-Token', TOKEN);
+        init.headers = h;
+      } catch(e) {}
+      return nativeFetch(input, init);
+    };
+  }
+  try {
+    var desc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    if (desc && desc.set) {
+      Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: function(){ return desc.get.call(this); },
+        set: function(v){
+          try {
+            if (TOKEN && typeof v === 'string' && v.indexOf('/api/') === 0) {
+              v += (v.indexOf('?') >= 0 ? '&' : '?') + 't=' + encodeURIComponent(TOKEN);
+            }
+          } catch(e) {}
+          desc.set.call(this, v);
+        }
+      });
+    }
+  } catch(e) {}
+  if (!TOKEN) {
+    document.addEventListener('DOMContentLoaded', function(){
+      document.body.innerHTML = '<div style="padding:40px;font-family:Tahoma,sans-serif;direction:rtl;text-align:center">التطبيق يجب أن يُفتح من اختصاره (DazaiDesktop). أغلق هذه النافذة وافتحه من جديد.</div>';
+    });
+  }
+})();
+</script>"""
+
 # رمز جلسة يتجدّد مع كل تشغيل: يُكتب في ملف لا يقرأه إلا صاحب الحساب،
 # والواجهة ترسله مع كل طلب حتى ما يقدر أي برنامج آخر على الجهاز يقرأ الحالة أو يتحكم بالتطبيق.
 AUTH_TOKEN = ""
@@ -273,7 +326,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             try:
                 with open(UI_FILE, "rb") as f:
-                    return self._send(200, f.read(), "text/html; charset=utf-8")
+                    page = f.read().decode("utf-8", "replace")
+                if "<head>" in page:
+                    page = page.replace("<head>", "<head>\n" + UI_BOOT_SCRIPT, 1)
+                return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             except Exception:
                 return self._send(500, "الواجهة غير موجودة", "text/plain; charset=utf-8")
         if path.startswith("/assets/"):
