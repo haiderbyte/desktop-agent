@@ -18,6 +18,9 @@ jobs:
       - name: Install dependencies
         run: pip install pyinstaller pillow pypdf
 
+      - name: Smoke check (headless)
+        run: python tests/smoke_check.py
+
       - name: Build EXE
         run: >
           pyinstaller --noconfirm --onefile --windowed --name DazaiDesktop
