@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
-"""إعدادات التطبيق ومسارات الملفات (تُحفظ في %APPDATA%\\DazaiDesktop)."""
+"""إعدادات التطبيق ومسارات الملفات (تُحفظ في %APPDATA%\\DazaiDesktop).
+
+الأسرار (مفاتيح المزوّدات وتوكن تيليجرام) تُحفظ مشفّرة بـDPAPI في secrets.enc
+ولا تُكتب في config.json أبدًا. على أنظمة غير ويندوز (للتطوير فقط) تُحفظ بلا تشفير.
+"""
 import copy
+import ctypes
 import json
 import os
 import sys
+import threading
 
 APP_NAME = "DazaiDesktop"
 
@@ -17,6 +23,7 @@ def _here():
 HERE = _here()
 CFG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP_NAME)
 CFG_FILE = os.path.join(CFG_DIR, "config.json")
+SECRETS_FILE = os.path.join(CFG_DIR, "secrets.enc")
 UI_FILE = os.path.join(HERE, "ui.html")
 ASSETS_DIR = os.path.join(HERE, "assets")
 USER_HOME = os.path.expanduser("~")
@@ -39,6 +46,73 @@ DEFAULT_CONFIG = {
     "macros": [],
 }
 
+_SAVE_LOCK = threading.RLock()
+_CRYPTO = {"crypt32": None, "kernel32": None}
+
+
+class _BLOB(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.c_void_p)]
+
+
+def _win_crypto():
+    if _CRYPTO["crypt32"] is None:
+        crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        blob_p = ctypes.POINTER(_BLOB)
+        crypt32.CryptProtectData.argtypes = [
+            blob_p, ctypes.c_wchar_p, blob_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint32, blob_p]
+        crypt32.CryptProtectData.restype = ctypes.c_int
+        crypt32.CryptUnprotectData.argtypes = [
+            blob_p, ctypes.c_void_p, blob_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint32, blob_p]
+        crypt32.CryptUnprotectData.restype = ctypes.c_int
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        _CRYPTO["crypt32"] = crypt32
+        _CRYPTO["kernel32"] = kernel32
+    return _CRYPTO["crypt32"], _CRYPTO["kernel32"]
+
+
+def _protect(data):
+    if os.name != "nt" or not data:
+        return data
+    try:
+        crypt32, kernel32 = _win_crypto()
+        buf = ctypes.create_string_buffer(data, len(data))
+        inp = _BLOB(len(data), ctypes.cast(buf, ctypes.c_void_p))
+        out = _BLOB()
+        ok = crypt32.CryptProtectData(
+            ctypes.byref(inp), "DazaiDesktop-Secrets", None, None, None, 1, ctypes.byref(out))
+        if not ok:
+            return data
+        try:
+            return ctypes.string_at(out.pbData, out.cbData)
+        finally:
+            kernel32.LocalFree(out.pbData)
+    except Exception:
+        return data
+
+
+def _unprotect(data):
+    if os.name != "nt" or not data:
+        return data
+    try:
+        crypt32, kernel32 = _win_crypto()
+        buf = ctypes.create_string_buffer(data, len(data))
+        inp = _BLOB(len(data), ctypes.cast(buf, ctypes.c_void_p))
+        out = _BLOB()
+        ok = crypt32.CryptUnprotectData(
+            ctypes.byref(inp), None, None, None, None, 1, ctypes.byref(out))
+        if not ok:
+            return data
+        try:
+            return ctypes.string_at(out.pbData, out.cbData)
+        finally:
+            kernel32.LocalFree(out.pbData)
+    except Exception:
+        return data
+
 
 def _merge(base, over):
     out = copy.deepcopy(base)
@@ -54,25 +128,97 @@ def ensure_dirs():
     os.makedirs(CFG_DIR, exist_ok=True)
 
 
-def load_config():
+def _load_secrets():
     try:
-        with open(CFG_FILE, encoding="utf-8") as f:
-            data = json.load(f)
+        with open(SECRETS_FILE, "rb") as f:
+            raw = f.read()
+        if not raw:
+            return {}
+        obj = json.loads(_unprotect(raw).decode("utf-8"))
+        return obj if isinstance(obj, dict) else {}
     except Exception:
-        data = {}
-    return _merge(DEFAULT_CONFIG, data)
+        return {}
 
 
-def save_config(cfg):
+def _save_secrets(sec):
+    ensure_dirs()
+    try:
+        raw = json.dumps(sec, ensure_ascii=False).encode("utf-8")
+        tmp = SECRETS_FILE + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(_protect(raw))
+        os.replace(tmp, SECRETS_FILE)
+    except Exception:
+        pass
+
+
+def _write_config(clean):
     ensure_dirs()
     tmp = CFG_FILE + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=1)
+            json.dump(clean, f, ensure_ascii=False, indent=1)
         os.replace(tmp, CFG_FILE)
     except Exception:
-        with open(CFG_FILE, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=1)
+        try:
+            with open(CFG_FILE, "w", encoding="utf-8") as f:
+                json.dump(clean, f, ensure_ascii=False, indent=1)
+        except Exception:
+            pass
+
+
+def load_config():
+    with _SAVE_LOCK:
+        try:
+            with open(CFG_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        cfg = _merge(DEFAULT_CONFIG, data)
+        sec = _load_secrets()
+        keys = {}
+        for pid, val in (sec.get("keys") or {}).items():
+            if val:
+                keys[str(pid)] = str(val)
+        legacy_keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+        for pid, val in legacy_keys.items():
+            if val and str(pid) not in keys:
+                keys[str(pid)] = str(val)
+        cfg["keys"] = keys
+        tg = dict(cfg.get("telegram") or {})
+        token = str(sec.get("telegram_token") or "").strip()
+        legacy_token = str(((data.get("telegram") or {}).get("token")) or "").strip()
+        if not token and legacy_token:
+            token = legacy_token
+        tg["token"] = token
+        cfg["telegram"] = tg
+        if legacy_keys or legacy_token:
+            # ترحيل: نقل الأسرار من config.json النصي إلى الملف المشفّر
+            _save_secrets({"keys": keys, "telegram_token": token})
+            clean = copy.deepcopy(cfg)
+            clean.pop("keys", None)
+            if isinstance(clean.get("telegram"), dict):
+                clean["telegram"]["token"] = ""
+            _write_config(clean)
+        return cfg
+
+
+def save_config(cfg):
+    with _SAVE_LOCK:
+        ensure_dirs()
+        keys = {}
+        for pid, val in (cfg.get("keys") or {}).items():
+            if val is not None:
+                keys[str(pid)] = str(val)
+        tg_token = str((cfg.get("telegram") or {}).get("token") or "")
+        _save_secrets({"keys": keys, "telegram_token": tg_token})
+        clean = copy.deepcopy(cfg)
+        clean.pop("keys", None)
+        if isinstance(clean.get("telegram"), dict):
+            clean["telegram"]["token"] = ""
+        _write_config(clean)
 
 
 def asset_path(name):

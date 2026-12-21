@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """DazaiDesktop 3.0 — مساعد سطح المكتب العربي: شخصية، أدوات بموافقة، ذاكرة مشفّرة، ومتصفح خاص."""
+import atexit
 import ctypes
 import os
 import subprocess
@@ -36,6 +37,29 @@ def _existing_port():
         return 0
 
 
+def _existing_token():
+    try:
+        with open(server.TOKEN_FILE, encoding="utf-8") as f:
+            return (f.read() or "").strip()
+    except Exception:
+        return ""
+
+
+def _app_url(port, token):
+    url = "http://127.0.0.1:%d/" % port
+    if token:
+        url += "#t=" + token
+    return url
+
+
+def _remove_port_file():
+    try:
+        if os.path.exists(PORT_FILE):
+            os.remove(PORT_FILE)
+    except Exception:
+        pass
+
+
 def _launch_window(url):
     profile = os.path.join(CFG_DIR, "app-window")
     os.makedirs(profile, exist_ok=True)
@@ -69,7 +93,7 @@ def main():
     if mutex is None and os.name == "nt":
         port = _existing_port()
         if port:
-            _launch_window("http://127.0.0.1:%d/" % port)
+            _launch_window(_app_url(port, _existing_token()))
         return
     desktop.create_shortcut_if_missing()
     srv, port = server.serve()
@@ -78,9 +102,9 @@ def main():
             f.write(str(port))
     except Exception:
         pass
+    atexit.register(_remove_port_file)
     server.APP.start_background(port)
-    url = "http://127.0.0.1:%d/" % port
-    _launch_window(url)
+    _launch_window(_app_url(port, server.AUTH_TOKEN))
     try:
         while True:
             time.sleep(1)

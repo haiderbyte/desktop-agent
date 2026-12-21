@@ -1,8 +1,13 @@
 # -*- coding: utf-8 -*-
 """خادم HTTP المحلي: يقدّم الواجهة وواجهات API للتطبيق."""
+import atexit
+import hmac
 import json
 import os
+import re
+import secrets
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -19,6 +24,69 @@ from app.telegram_bot import TelegramBot
 
 VERSION = "3.0.0"
 
+# رمز جلسة يتجدّد مع كل تشغيل: يُكتب في ملف لا يقرأه إلا صاحب الحساب،
+# والواجهة ترسله مع كل طلب حتى ما يقدر أي برنامج آخر على الجهاز يقرأ الحالة أو يتحكم بالتطبيق.
+AUTH_TOKEN = ""
+TOKEN_FILE = os.path.join(CFG_DIR, "server.token")
+
+
+def _write_token_file(token):
+    try:
+        os.makedirs(CFG_DIR, exist_ok=True)
+    except Exception:
+        pass
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        fd = os.open(TOKEN_FILE, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(token)
+        try:
+            os.chmod(TOKEN_FILE, 0o600)
+        except Exception:
+            pass
+    except Exception:
+        try:
+            with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+                f.write(token)
+        except Exception:
+            pass
+
+
+def _remove_token_file():
+    try:
+        if os.path.exists(TOKEN_FILE):
+            os.remove(TOKEN_FILE)
+    except Exception:
+        pass
+
+
+# حماية من تخمين كلمة مرور الخزنة: بعد 5 محاولات غلط يتوقف الفتح مؤقتًا.
+_VAULT_LOCK = threading.Lock()
+_VAULT_FAILS = {"count": 0, "until": 0.0}
+VAULT_FREE_ATTEMPTS = 5
+
+
+def _vault_wait_seconds():
+    with _VAULT_LOCK:
+        left = _VAULT_FAILS["until"] - time.time()
+        return int(left) + 1 if left > 0 else 0
+
+
+def _vault_note_fail():
+    with _VAULT_LOCK:
+        _VAULT_FAILS["count"] += 1
+        if _VAULT_FAILS["count"] >= VAULT_FREE_ATTEMPTS:
+            extra = _VAULT_FAILS["count"] - VAULT_FREE_ATTEMPTS
+            _VAULT_FAILS["until"] = time.time() + min(300, 30 * (2 ** min(extra, 4)))
+        left = _VAULT_FAILS["until"] - time.time()
+        return int(left) + 1 if left > 0 else 0
+
+
+def _vault_reset():
+    with _VAULT_LOCK:
+        _VAULT_FAILS["count"] = 0
+        _VAULT_FAILS["until"] = 0.0
+
 
 class AppContext:
     def __init__(self):
@@ -30,6 +98,7 @@ class AppContext:
         self.telegram = TelegramBot(self.engine, self.emit)
         cfg = load_config()
         self.locked = bool((cfg.get("vault") or {}).get("enabled"))
+        self.engine.locked_check = lambda: self.locked
 
     def emit(self, ev):
         with self.lock:
@@ -50,7 +119,7 @@ class AppContext:
                 time.sleep(15)
                 try:
                     cfg = load_config()
-                    if cfg.get("monitor", True):
+                    if cfg.get("monitor", True) and not self.locked:
                         monitor.check_and_suggest(self.emit)
                 except Exception:
                     pass
@@ -108,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(data)
         except Exception:
@@ -116,18 +187,25 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
 
-    MAX_BODY = 64 * 1024 * 1024
+    MAX_BODY = 32 * 1024 * 1024
 
     def _read_body(self):
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return None
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except Exception:
-            n = 0
-        if n > self.MAX_BODY:
+            n = -1
+        if n < 0 or n > self.MAX_BODY:
+            self.close_connection = True
             return None
+        if n == 0:
+            return {}
         try:
-            raw = self.rfile.read(n) if n else b"{}"
-            return json.loads(raw.decode("utf-8") or "{}")
+            raw = self.rfile.read(n)
+            obj = json.loads(raw.decode("utf-8") or "{}")
+            return obj if isinstance(obj, dict) else {}
         except Exception:
             return {}
 
@@ -147,6 +225,13 @@ class Handler(BaseHTTPRequestHandler):
         if site and site not in ("same-origin", "none"):
             return False
         return True
+
+    def _check_token(self):
+        tok = (self.headers.get("X-Auth-Token") or "").strip()
+        if not tok:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            tok = ((q.get("t") or [""])[0] or "").strip()
+        return bool(AUTH_TOKEN) and hmac.compare_digest(tok, AUTH_TOKEN)
 
     def _guard(self):
         if APP.locked:
@@ -183,6 +268,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         q = urllib.parse.parse_qs(parsed.query)
+        if path.startswith("/api/") and not self._check_token():
+            return self._json({"error": "الجلسة غير مصرّح بها. افتح التطبيق من اختصاره."}, 401)
         if path in ("/", "/index.html"):
             try:
                 with open(UI_FILE, "rb") as f:
@@ -241,10 +328,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._same_origin_ok():
             return self._json({"error": "طلب مرفوض"}, 403)
+        path = urllib.parse.urlparse(self.path).path
+        if not path.startswith("/api/"):
+            return self._json({"error": "مسار غير معروف"}, 404)
+        if not self._check_token():
+            return self._json({"error": "الجلسة غير مصرّح بها. افتح التطبيق من اختصاره."}, 401)
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype != "application/json":
             return self._json({"error": "نوع المحتوى غير مدعوم"}, 415)
-        path = urllib.parse.urlparse(self.path).path
         body = self._read_body()
         if body is None:
             return self._json({"error": "الطلب كبير جدًا"}, 413)
@@ -285,8 +376,9 @@ class Handler(BaseHTTPRequestHandler):
             desktop.reveal_in_explorer(body.get("path") or "")
             return self._json({"ok": True})
         if path == "/api/clipboard":
-            res = tools.execute("clipboard", {"action": body.get("action") or "write",
-                                               "text": body.get("text") or ""}, {})
+            if (body.get("action") or "read") != "read":
+                return self._json({"error": "الكتابة في الحافظة تمر بموافقة الأدوات من المحادثة."}, 400)
+            res = tools.execute("clipboard", {"action": "read"}, {})
             return self._json({"result": res})
         return self._json({"error": "مسار غير معروف"}, 404)
 
@@ -362,25 +454,42 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"locked": True, "error": "التطبيق مقفل. اكتب كلمة المرور أولًا."})
             if len(pw) < 4:
                 return self._json({"error": "كلمة المرور لازم تكون 4 أحرف على الأقل."})
+            if len(pw) > 200:
+                return self._json({"error": "كلمة المرور طويلة جدًا."})
             memory_mod.set_vault_password(cfg, pw)
             save_config(cfg)
             APP.locked = False
+            _vault_reset()
             return self._json({"ok": True, "locked": False})
         if action == "unlock":
+            wait = _vault_wait_seconds()
+            if wait:
+                return self._json({"locked": True, "error": "محاولات كثيرة غلط. انتظر %d ثانية وجرّب." % wait})
             if memory_mod.verify_vault_password(cfg, pw):
                 APP.locked = False
+                _vault_reset()
                 return self._json({"ok": True, "locked": False})
+            wait = _vault_note_fail()
+            if wait:
+                return self._json({"locked": True, "error": "محاولات كثيرة غلط. انتظر %d ثانية وجرّب." % wait})
             return self._json({"locked": True, "error": "كلمة المرور غلط."})
         if action == "lock":
             if (cfg.get("vault") or {}).get("enabled"):
                 APP.locked = True
             return self._json({"ok": True, "locked": APP.locked})
         if action == "remove":
+            wait = _vault_wait_seconds()
+            if wait:
+                return self._json({"locked": True, "error": "محاولات كثيرة غلط. انتظر %d ثانية وجرّب." % wait})
             if not memory_mod.verify_vault_password(cfg, pw):
+                wait = _vault_note_fail()
+                if wait:
+                    return self._json({"locked": True, "error": "محاولات كثيرة غلط. انتظر %d ثانية وجرّب." % wait})
                 return self._json({"error": "كلمة المرور غلط."})
             memory_mod.clear_vault_password(cfg)
             save_config(cfg)
             APP.locked = False
+            _vault_reset()
             return self._json({"ok": True, "locked": False})
         return self._json({"error": "إجراء غير معروف"})
 
@@ -411,6 +520,8 @@ class Handler(BaseHTTPRequestHandler):
         if action == "save":
             tg["token"] = (body.get("token") if body.get("token") is not None else tg.get("token") or "").strip()
             tg["chat_id"] = str(body.get("chat_id") if body.get("chat_id") is not None else tg.get("chat_id") or "").strip()
+            if tg["chat_id"] and not re.fullmatch(r"-?\d{3,20}", tg["chat_id"]):
+                return self._json({"error": "معرّف المحادثة لازم يكون رقم. اضغط «جلب المعرّف» بعد ما ترسل للبوت رسالة."})
             tg["enabled"] = bool(body.get("enabled"))
             cfg["telegram"] = tg
             save_config(cfg)
@@ -418,7 +529,9 @@ class Handler(BaseHTTPRequestHandler):
                 APP.telegram.restart()
             else:
                 APP.telegram.stop()
-            return self._json({"ok": True, "telegram": tg})
+            pub = dict(tg)
+            pub["token"] = ""
+            return self._json({"ok": True, "telegram": pub})
         if action == "test":
             ok, err = APP.telegram.send("تجربة من DazaiDesktop: البوت يشتغل.")
             return self._json({"ok": ok, "error": err})
@@ -426,6 +539,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve():
+    global AUTH_TOKEN
+    AUTH_TOKEN = secrets.token_urlsafe(24)
+    _write_token_file(AUTH_TOKEN)
+    atexit.register(_remove_token_file)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
