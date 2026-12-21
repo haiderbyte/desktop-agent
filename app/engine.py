@@ -51,6 +51,13 @@ class Engine:
         self.history, self.summary = memory_mod.load_session()
         self.pending = {}
         self.pending_order = []
+        self.locked_check = None
+
+    def _locked(self):
+        try:
+            return bool(self.locked_check and self.locked_check())
+        except Exception:
+            return False
 
     # ---------- أدوات مساعدة ----------
     def display_name(self):
@@ -165,6 +172,9 @@ class Engine:
         keep = self.history[-6:]
         while keep and keep[0].get("role") != "user":
             keep = keep[1:]
+        if not keep:
+            # لا رسالة مستخدم ضمن آخر 6: نحتفظ بآخر رسالتين حتى ما يضيع السياق الأخير
+            keep = self.history[-2:]
         old = self.history[:len(self.history) - len(keep)]
         if not old:
             return False
@@ -194,8 +204,8 @@ class Engine:
             summary = (res.get("text") or "").strip()
         except Exception:
             summary = ""
-        if not summary and convo:
-            summary = convo[:2000]
+        if not summary:
+            summary = convo[:2000] or "(محادثة سابقة بدون نص محفوظ)"
         if summary:
             self.summary = ((self.summary + "\n" + summary).strip())[-4000:]
         self.history = keep
@@ -263,6 +273,8 @@ class Engine:
     # ---------- الواجهة العامة ----------
     def chat(self, text, files=None, source="ui"):
         with self.lock:
+            if self._locked():
+                return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": []}
             text = (text or "").strip()
             if not text and not files:
                 return {"reply": "اكتب شيئًا أو أرفق ملفًا.", "pending": [], "expression": "happy", "tools": []}
@@ -285,6 +297,8 @@ class Engine:
     def resolve(self, decisions):
         """decisions: {call_id: True/False}. ينفّذ الموافق عليه ويرفض غيره ثم يكمل مع الموديل."""
         with self.lock:
+            if self._locked():
+                return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": []}
             if not self.pending:
                 return {"reply": "ما فيه أمر معلّق للموافقة.", "pending": [], "expression": "happy", "tools": []}
             results = []
@@ -342,6 +356,8 @@ class Engine:
     def queue_tool(self, name, args):
         """زر سريع: يضيف أمرًا معلّقًا للموافقة بدون استدعاء الموديل."""
         with self.lock:
+            if self._locked():
+                return {"locked": True, "error": "التطبيق مقفل. اكتب كلمة المرور أولًا."}
             if name not in tools.TOOL_NAMES:
                 return {"error": "أداة غير معروفة"}
             cid = "call_" + uuid.uuid4().hex[:10]

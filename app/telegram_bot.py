@@ -6,6 +6,14 @@ import time
 import urllib.request
 
 
+def _scrub(token, text):
+    """لا نسرّب توكن البوت في رسائل الخطأ."""
+    text = str(text or "")
+    if token:
+        text = text.replace(token, "***")
+    return text
+
+
 class TelegramBot:
     def __init__(self, engine, emit):
         self.engine = engine
@@ -45,7 +53,7 @@ class TelegramBot:
             try:
                 self._api(token, "sendMessage", payload, timeout=30)
             except Exception as e:
-                return False, "ما قدرت أرسل لتيليجرام: " + str(e)[:120]
+                return False, "ما قدرت أرسل لتيليجرام: " + _scrub(token, str(e))[:120]
         return True, ""
 
     def detect_chat_id(self, token):
@@ -94,9 +102,16 @@ class TelegramBot:
                 time.sleep(3)
                 continue
             try:
-                params = {"timeout": 25, "limit": 20}
-                if self.offset is not None:
-                    params["offset"] = self.offset
+                # أول مرة بعد التشغيل: نتجاهل الرسائل القديمة المعلّقة حتى ما تنفّذ أوامر قديمة مرة ثانية
+                if self.offset is None:
+                    d0 = self._api(token, "getUpdates", {"timeout": 1, "limit": 100}, timeout=20)
+                    ups = d0.get("result") or []
+                    if ups:
+                        self.offset = max(int(u.get("update_id", 0)) for u in ups) + 1
+                    else:
+                        self.offset = 0
+                    continue
+                params = {"timeout": 25, "limit": 20, "offset": self.offset}
                 d = self._api(token, "getUpdates", params, timeout=40)
                 for u in d.get("result") or []:
                     self.offset = u.get("update_id", 0) + 1

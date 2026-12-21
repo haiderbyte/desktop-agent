@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """متصفح خاص معزول: Edge/Chrome بملف تعريف منفصل، يُدار عبر DevTools Protocol محلي."""
+import atexit
 import base64
 import json
 import os
@@ -148,6 +149,16 @@ def _free_port():
     return port
 
 
+def _valid_ws_url(url, port):
+    """نتأكد أن قناة التحكم للمتصفح على 127.0.0.1 وعلى نفس المنفذ العشوائي اللي فتحناه."""
+    try:
+        u = urllib.parse.urlparse(url)
+        return (u.scheme == "ws" and u.hostname in ("127.0.0.1", "localhost")
+                and int(u.port or 0) == int(port))
+    except Exception:
+        return False
+
+
 class BrowserController:
     def __init__(self):
         self.lock = threading.RLock()
@@ -197,7 +208,7 @@ class BrowserController:
                 return
             if self.active() and self.port:
                 ws_url = self._find_ws_url(timeout=4)
-                if ws_url:
+                if ws_url and _valid_ws_url(ws_url, self.port):
                     try:
                         self.ws = MiniWS(ws_url, timeout=25)
                         self.last_used = time.time()
@@ -223,7 +234,7 @@ class BrowserController:
             except Exception:
                 raise CDPError("ما قدرت أفتح المتصفح الخاص.")
             ws_url = self._find_ws_url(timeout=20)
-            if not ws_url:
+            if not ws_url or not _valid_ws_url(ws_url, self.port):
                 self._kill()
                 raise CDPError("المتصفح فتح لكن ما قدرت أتصل فيه. جرّب مرة ثانية.")
             self.ws = MiniWS(ws_url, timeout=25)
@@ -400,3 +411,13 @@ class BrowserController:
 
 
 BROWSER = BrowserController()
+
+
+def _shutdown_browser():
+    try:
+        BROWSER._kill()
+    except Exception:
+        pass
+
+
+atexit.register(_shutdown_browser)
