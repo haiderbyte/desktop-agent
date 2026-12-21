@@ -21,6 +21,9 @@ jobs:
       - name: Install deps
         run: pip install pillow pypdf
 
+      - name: Tweak patch script
+        run: python scripts/v33_tweak.py
+
       - name: Apply 3.3 patch
         run: python scripts/v33_patch.py
 
@@ -31,8 +34,8 @@ jobs:
         shell: bash
         run: |
           set -e
-          rm -f scripts/v33_patch.py .github/workflows/v33-patch.yml
-          rmdir scripts 2>/dev/null || true
+          rm -rf scripts
+          rm -f .github/workflows/v33-patch.yml
           find . -name "__pycache__" -type d -prune -exec rm -rf {} + || true
           git config user.name "Osamu Dazai"
           git config user.email "dzarix34@gmail.com"
