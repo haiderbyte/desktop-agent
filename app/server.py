@@ -107,6 +107,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
         except Exception:
@@ -115,13 +116,37 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
 
+    MAX_BODY = 64 * 1024 * 1024
+
     def _read_body(self):
         try:
             n = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            n = 0
+        if n > self.MAX_BODY:
+            return None
+        try:
             raw = self.rfile.read(n) if n else b"{}"
             return json.loads(raw.decode("utf-8") or "{}")
         except Exception:
             return {}
+
+    def _same_origin_ok(self):
+        """يرفض الطلبات القادمة من مواقع أو نطاقات أخرى (حماية من CSRF وDNS rebinding)."""
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in ("127.0.0.1:%d" % port, "localhost:%d" % port):
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower().rstrip("/")
+        if origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port):
+            return False
+        ref = (self.headers.get("Referer") or "").strip().lower()
+        if ref and not ref.startswith(("http://127.0.0.1:%d/" % port, "http://localhost:%d/" % port)):
+            return False
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site and site not in ("same-origin", "none"):
+            return False
+        return True
 
     def _guard(self):
         if APP.locked:
@@ -153,6 +178,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------- GET ----------------
     def do_GET(self):
+        if not self._same_origin_ok():
+            return self._json({"error": "طلب مرفوض"}, 403)
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         q = urllib.parse.parse_qs(parsed.query)
@@ -208,9 +235,19 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, "{}")
 
     # ---------------- POST ----------------
+    def do_OPTIONS(self):
+        return self._json({"error": "طلب مرفوض"}, 403)
+
     def do_POST(self):
+        if not self._same_origin_ok():
+            return self._json({"error": "طلب مرفوض"}, 403)
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            return self._json({"error": "نوع المحتوى غير مدعوم"}, 415)
         path = urllib.parse.urlparse(self.path).path
         body = self._read_body()
+        if body is None:
+            return self._json({"error": "الطلب كبير جدًا"}, 413)
         if path == "/api/state":
             return self._json(self._state_payload())
         if path == "/api/vault":
@@ -285,8 +322,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _models(self, body):
         provider = body.get("provider") or "gemini"
+        cfg = load_config()
+        key = (body.get("key") or "").strip()
+        if not key:
+            key = providers.get_key(cfg, provider)
+        base = (body.get("base") or "").strip()
+        if provider == "custom" and not base:
+            base = providers.get_base(cfg, provider)
         try:
-            ms = providers.list_models(provider, key=body.get("key"), base=body.get("base"))
+            ms = providers.list_models(provider, key=key, base=base)
             return self._json({"models": ms})
         except providers.ProviderError as e:
             return self._json({"models": [], "error": str(e)})
@@ -314,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
         pw = body.get("password") or ""
         cfg = load_config()
         if action == "set":
+            if APP.locked:
+                return self._json({"locked": True, "error": "التطبيق مقفل. اكتب كلمة المرور أولًا."})
             if len(pw) < 4:
                 return self._json({"error": "كلمة المرور لازم تكون 4 أحرف على الأقل."})
             memory_mod.set_vault_password(cfg, pw)
