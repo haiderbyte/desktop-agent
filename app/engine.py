@@ -46,6 +46,30 @@ GREETING_PHRASES = {
 COMPACT_MSGS = 24
 COMPACT_CHARS = 26000
 
+# أوضاع سريعة تُختار من قائمة «/» في الواجهة وتُضاف إلى تعليمات النظام.
+MODE_PROMPTS = {
+    "thinking": (
+        "\n[وضع التفكير العميق]\n"
+        "فكّر بخطوات منطقية قبل الرد: حلّل الطلب، قسّمه لأجزاء، تحقق من الفرضيات والنتيجة، "
+        "ثم أعطِ جوابًا نهائيًا مرتّبًا ومختصرًا. لا تعرض أفكارك الداخلية حرفيًا."
+    ),
+    "draw": (
+        "\n[وضع الرسم]\n"
+        "المستخدم اختار «ارسم». استخدم أداة draw_art حتمًا لرسم المطلوب بالفأرة داخل الرسام: "
+        "اختر subject مناسبًا (dog/cat/rabbit/lion/house/flower/star/tree/car/face) أو polylines حرة، "
+        "ثم بعد الرسم استخدم read_screen للتأكد ووصف النتيجة بإيجاز."
+    ),
+    "research": (
+        "\n[وضع البحث التفصيلي]\n"
+        "اتبع خطة متعددة الخطوات: (1) اكتب خطة قصيرة مرقّمة لما ستبحث عنه. "
+        "(2) ابحث في المصادر المتاحة: المتصفح الخاص (browser: action=open ثم action=text) لفتح صفحات البحث وقراءتها، "
+        "وsearch_files في ملفات الجهاز، وsearch_memory في الذاكرة، وread_screen إذا احتاج قراءة الشاشة. "
+        "(3) سجّل الملاحظات المهمة بـ remember_fact إن كان فيها ما يستحق الحفظ. "
+        "(4) راجع النتائج وقدّم ملخصًا منظّمًا بالنقاط مع الخطوة التالية."
+    ),
+}
+ALLOWED_MODES = tuple(MODE_PROMPTS)
+
 
 class Engine:
     def __init__(self, memory_store, emit):
@@ -57,6 +81,7 @@ class Engine:
         self.pending_order = []
         self.locked_check = None
         self.activity = []
+        self.request_modes = []
 
     def _locked(self):
         try:
@@ -235,8 +260,25 @@ class Engine:
         return True
 
     # ---------- خطوة الموديل ----------
+    @staticmethod
+    def _parse_modes(mode):
+        """يحوّل قيمة mode (نص مثل «thinking,draw» أو قائمة) إلى أوضاع معروفة فقط."""
+        if isinstance(mode, str):
+            raw = re.split(r"[\s,;+]+", mode.strip().lower())
+        elif isinstance(mode, (list, tuple, set)):
+            raw = [str(m).strip().lower() for m in mode]
+        else:
+            raw = []
+        out = []
+        for m in raw:
+            if m in MODE_PROMPTS and m not in out:
+                out.append(m)
+        return out
+
     def _system_text(self):
         parts = [SYSTEM_PROMPT]
+        for m in self.request_modes:
+            parts.append(MODE_PROMPTS[m])
         mem_ctx = self.mem.system_context()
         if mem_ctx:
             parts.append("\n[ذاكرة عن المستخدم]\n" + mem_ctx)
@@ -308,16 +350,18 @@ class Engine:
         return self._with_activity({"reply": text, "pending": pending_out, "expression": "thinking", "tools": []})
 
     # ---------- الواجهة العامة ----------
-    def chat(self, text, files=None, source="ui"):
+    def chat(self, text, files=None, mode="", source="ui"):
         with self.lock:
             if self._locked():
                 return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": [], "activity": []}
+            modes = self._parse_modes(mode)
+            self.request_modes = modes
             text = (text or "").strip()
             if not text and not files:
                 return {"reply": "اكتب شيئًا أو أرفق ملفًا.", "pending": [], "expression": "happy", "tools": [], "activity": []}
             text, images = self._ingest_files(text, files)
             self.mem.learn(text)
-            if self._is_greeting(text) and not images:
+            if self._is_greeting(text) and not images and not modes:
                 reply = self._greeting_reply()
                 self.history.append({"role": "user", "text": text})
                 self.history.append({"role": "assistant", "text": reply})
@@ -330,7 +374,7 @@ class Engine:
             self.history.append(entry)
             cfg = load_config()
             self._maybe_compact(cfg)
-            self._act("thinking", "يفكّر…")
+            self._act("thinking", "يفكّر بعمق…" if "thinking" in modes else "يفكّر…")
             return self._step()
 
     def resolve(self, decisions):
@@ -459,6 +503,7 @@ class Engine:
             self.pending = {}
             self.pending_order = []
             self.activity = []
+            self.request_modes = []
             self._save()
             return {"ok": True}
 

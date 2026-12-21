@@ -22,7 +22,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -339,6 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                     page = page.replace("<head>", "<head>\n" + UI_BOOT_SCRIPT, 1)
                 extra_tag = '<script src="/assets/ui_extra.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v33.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v34.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
@@ -433,7 +434,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/models":
             return self._models(body)
         if path == "/api/chat":
-            res = APP.engine.chat(body.get("text") or "", body.get("files") or [])
+            res = APP.engine.chat(body.get("text") or "", body.get("files") or [],
+                                  mode=body.get("mode") or "")
             return self._json(res)
         if path == "/api/approve":
             res = APP.engine.resolve(body.get("decisions") or {})

@@ -92,6 +92,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
+    check("app version is 3.4.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.4.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -130,6 +131,11 @@ def main():
     else:
         marks_ok = "ui_extra.js" in str(body)
     check("UI injects extra UI layer (tools/activity/terminal)", marks_ok)
+    if isinstance(body, bytes):
+        v34_ok = b"ui_v34.js" in body and "اكتب / للأوامر".encode("utf-8") in body
+    else:
+        v34_ok = "ui_v34.js" in str(body) and "اكتب / للأوامر" in str(body)
+    check("UI injects v3.4 slash menu layer and keeps the / hint", v34_ok)
     st, body = req(port, "GET", "/assets/ui_extra.js")
     js_text = body if isinstance(body, str) else body.decode("utf-8", "ignore") if isinstance(body, bytes) else ""
     check("extra UI script served with tools/activity/terminal UI",
@@ -272,6 +278,16 @@ def main():
     check("UI v3.3 layer served (connectors/approval/connect card/dock)",
           st == 200 and all(x in v33_text for x in ("connList", "cxCard", "cxConnect", "aiDockBtn", "المفاتيح تُخزَّن مشفّرة"))
           and "بوت تيليجرام (داخل التطبيق)" not in v33_text, st)
+    st, body = req(port, "GET", "/assets/ui_v34.js")
+    v34_text = body if isinstance(body, str) else body.decode("utf-8", "ignore") if isinstance(body, bytes) else ""
+    slash_labels = ("ارسم", "تفكير عميق", "البحث التفصيلي", "تعلّم", "GitHub", "تلخيص الجلسة", "لقطة شاشة")
+    check("UI v3.4 slash menu layer served with all quick commands",
+          st == 200 and all(x in v34_text for x in slash_labels), st)
+    check("slash menu has dark panel, line icons, keyboard nav, Esc and filtering",
+          st == 200 and all(x in v34_text for x in ("slashPanel", "slashItem", "slashBtn", "slashList",
+                                                     "ArrowDown", "ArrowUp", "Escape", "اكتب / للأوامر",
+                                                     "<svg", "mode"))
+          and "تعلّم — ماذا أتعلم عنك؟" in v34_text, st)
     st, d = req(port, "GET", "/api/connectors")
     check("GET /api/connectors without token -> 401", st == 401, st)
     st, d = req(port, "GET", "/api/connectors", token=tok)
@@ -365,6 +381,61 @@ def main():
     check("drawing paths are smoothed into mouse steps", len(pts) > 10, len(pts))
     check("read_screen tool remains wired for checking the drawing",
           any(t["name"] == "read_screen" for t in tools_mod.TOOLS))
+
+    # --- الأوامر السريعة: أوضاع النظام (تفكير عميق/رسم/بحث تفصيلي) ---
+    saved_gen3 = providers.generate
+    saved_cfg3 = config.load_config()
+    try:
+        cfg_m = config.load_config()
+        cfg_m["provider"] = "ollama"
+        cfg_m["model"] = "smoke-model"
+        config.save_config(cfg_m)
+        systems = []
+
+        def fake_modes(provider, model, messages, tools=None, system="", **kw):
+            systems.append(system or "")
+            return {"text": "طيب", "calls": []}
+
+        providers.generate = fake_modes
+        e_m = EngineClass(MemoryStore(), lambda ev: None)
+        r_m = e_m.chat("فكّر", mode="thinking")
+        check("thinking mode adds reasoning instruction to system prompt",
+              bool(systems) and "وضع التفكير العميق" in systems[-1], (systems[-1:] or [""])[0][:160])
+        check("thinking mode shows deep thinking step (breathing orb activity)",
+              any("يفكّر بعمق" in (a.get("text") or "") for a in (r_m.get("activity") or [])),
+              r_m.get("activity"))
+        e_m.chat("ارسم قطة", mode="draw")
+        check("draw mode instructs the model to use draw_art",
+              "وضع الرسم" in systems[-1] and "draw_art" in systems[-1])
+        e_m.chat("ابحث عن الموضوع", mode="research,thinking")
+        check("deep research mode adds a multi-step plan instruction",
+              "وضع البحث التفصيلي" in systems[-1] and "وضع التفكير العميق" in systems[-1]
+              and "browser" in systems[-1] and "remember_fact" in systems[-1])
+        e_m.chat("مرة ثانية", mode="bogus")
+        check("unknown modes ignored and modes reset between messages",
+              e_m.request_modes == [] and "وضع التفكير العميق" not in systems[-1], e_m.request_modes)
+        check("mode parser accepts lists and dedupes",
+              EngineClass._parse_modes(["Thinking", "draw", "draw", "x"]) == ["thinking", "draw"],
+              EngineClass._parse_modes(["Thinking", "draw", "draw", "x"]))
+    finally:
+        providers.generate = saved_gen3
+        config.save_config(saved_cfg3)
+
+    # --- واجهة /api/chat تمرر الوضع إلى المحرّك ---
+    orig_chat_api = server.APP.engine.chat
+    captured_mode = {}
+
+    def fake_chat_api(text, files=None, mode="", **kw):
+        captured_mode["mode"] = mode
+        return {"reply": "تم", "pending": [], "expression": "happy", "tools": [], "activity": []}
+
+    server.APP.engine.chat = fake_chat_api
+    try:
+        st, d = req(port, "POST", "/api/chat", {"text": "ارسم قطة", "mode": "draw"}, token=tok)
+        check("POST /api/chat forwards mode to the engine",
+              st == 200 and captured_mode.get("mode") == "draw", (st, d, captured_mode))
+    finally:
+        server.APP.engine.chat = orig_chat_api
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402
