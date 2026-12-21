@@ -1,0 +1,45 @@
+name: Apply 3.4
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install deps
+        run: pip install pillow pypdf
+
+      - name: Download and extract 3.4 files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri '[[file-download-link-5CZG]]' -OutFile "$env:RUNNER_TEMP\v34.zip" -MaximumRedirection 10
+          Expand-Archive -Path "$env:RUNNER_TEMP\v34.zip" -DestinationPath . -Force
+          Remove-Item "$env:RUNNER_TEMP\v34.zip" -Force
+
+      - name: Smoke check (headless)
+        run: python tests/smoke_check.py
+
+      - name: Remove temp workflow and commit
+        shell: bash
+        run: |
+          set -e
+          rm -f .github/workflows/v34-apply.yml
+          find . -name "__pycache__" -type d -prune -exec rm -rf {} || true
+          git config user.name "Osamu Dazai"
+          git config user.email "dzarix34@gmail.com"
+          git add -A
+          git diff --cached --quiet && echo "no changes" || git commit -m "feat: قائمة الأوامر السريعة «/» — ارسم وتفكير عميق والبحث التفصيلي وتعلّم وGitHub (3.4.0)"
+          git push origin HEAD:main
