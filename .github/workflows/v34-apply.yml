@@ -21,22 +21,18 @@ jobs:
       - name: Install deps
         run: pip install pillow pypdf
 
-      - name: Download and extract 3.4 files
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri '[[file-download-link-5CZG]]' -OutFile "$env:RUNNER_TEMP\v34.zip" -MaximumRedirection 10
-          Expand-Archive -Path "$env:RUNNER_TEMP\v34.zip" -DestinationPath . -Force
-          Remove-Item "$env:RUNNER_TEMP\v34.zip" -Force
+      - name: Apply 3.4 patch
+        run: python scripts/v34_patch.py
 
       - name: Smoke check (headless)
         run: python tests/smoke_check.py
 
-      - name: Remove temp workflow and commit
+      - name: Remove temp patch files and commit
         shell: bash
         run: |
           set -e
-          rm -f .github/workflows/v34-apply.yml
+          rm -f scripts/v34_patch.py .github/workflows/v34-apply.yml
+          rmdir scripts 2>/dev/null || true
           find . -name "__pycache__" -type d -prune -exec rm -rf {} || true
           git config user.name "Osamu Dazai"
           git config user.email "dzarix34@gmail.com"
