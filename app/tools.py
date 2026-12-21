@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """أدوات التطبيق: تعريفاتها للموديل، معاينة كل أمر للموافقة، وتنفيذه."""
+import base64
 import json
 import os
 import re
@@ -17,7 +18,10 @@ B = {"type": "boolean"}
 
 
 def _schema(props=None, required=None):
-    return {"type": "object", "properties": props or {}, "required": required or []}
+    out = {"type": "object", "properties": props or {}}
+    if required:
+        out["required"] = required
+    return out
 
 
 TOOLS = [
@@ -216,8 +220,11 @@ def _clipboard(action, text=""):
     if action == "read":
         return _run_ps("Get-Clipboard -Raw", timeout=20)
     try:
-        subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
-                       input=str(text or ""), text=True, timeout=20)
+        b64 = base64.b64encode(str(text or "").encode("utf-8")).decode("ascii")
+        ps = ("$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%s'));"
+              " Set-Clipboard -Value $t" % b64)
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, timeout=20)
         return "تمت الكتابة في الحافظة"
     except Exception:
         return "ما قدرت أكتب في الحافظة"
@@ -378,6 +385,8 @@ def execute(name, a, ctx=None):
                 return "التحكم بالمؤشر مقفل من الإعدادات."
             return desktop.move_cursor(a.get("x", 0), a.get("y", 0))
         if name == "mouse_click":
+            if not ctx.get("allow_mouse", True):
+                return "التحكم بالمؤشر مقفل من الإعدادات."
             return desktop.click(a.get("button") or "left", bool(a.get("double")))
         if name == "type_text":
             return desktop.type_text(a.get("text", ""))
