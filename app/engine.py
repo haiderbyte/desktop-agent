@@ -1,0 +1,377 @@
+# -*- coding: utf-8 -*-
+"""محرّك المحادثة: يوصّل الموديل بالأدوات مع بوابة موافقة، ذاكرة، وضغط محادثة تلقائي."""
+import base64
+import os
+import re
+import tempfile
+import threading
+import time
+import uuid
+
+from app import desktop, pdf_tools, providers, tools
+from app import memory as memory_mod
+from app.config import load_config
+
+SYSTEM_PROMPT = (
+    "أنت DazaiDesktop، مساعد سطح المكتب الذكي على جهاز المستخدم (ويندوز).\n"
+    "- تكلّم بالعربية بإيجاز وبأسلوب ودّي ومباشر، وبدون إيموجي.\n"
+    "- في التحية والكلام العادي لا تستخدم أي أداة أبدًا.\n"
+    "- استخدم أداة فقط إذا طلب المستخدم فعلًا أو احتاج تنفيذ مهمة، وكل أداة تُنفَّذ بعد موافقة المستخدم.\n"
+    "- اشرح باختصار وش راح تسوي قبل الأداة، وتنبّه قبل الأوامر الخطيرة.\n"
+    "- إذا حصل خطأ اشرحه ببساطة واقترح حل. لا تعرض رموز HTTP.\n"
+    "- الذاكرة: استخدم remember_fact لحفظ الحقائق المهمة عن المستخدم، وsearch_memory عند الحاجة.\n"
+)
+
+GREETING_WORDS = {
+    "مرحبا", "مرحب", "مرحبتين", "هلا", "اهلا", "أهلا", "اهلين", "أهلين", "هلاين",
+    "السلام", "عليكم", "سلام", "صباح", "مساء", "الخير", "النور", "هاي", "هلو",
+    "hi", "hello", "hey", "yo", "good", "morning", "evening", "كيفك", "كيف", "حالك",
+    "شلونك", "وش", "أخبارك", "اخبارك", "يا", "صديقي",
+}
+
+COMPACT_MSGS = 24
+COMPACT_CHARS = 26000
+
+
+class Engine:
+    def __init__(self, memory_store, emit):
+        self.mem = memory_store
+        self.emit = emit
+        self.lock = threading.RLock()
+        self.history, self.summary = memory_mod.load_session()
+        self.pending = {}
+        self.pending_order = []
+
+    # ---------- أدوات مساعدة ----------
+    def display_name(self):
+        name = self.mem.name
+        if name:
+            return name
+        try:
+            return os.environ.get("USERNAME") or os.environ.get("USER") or ""
+        except Exception:
+            return ""
+
+    def _cfg_or_error(self):
+        cfg = load_config()
+        prov = cfg.get("provider") or "gemini"
+        model = (cfg.get("model") or "").strip()
+        p = providers.PROVIDERS.get(prov) or {}
+        key = providers.get_key(cfg, prov)
+        if not model:
+            return None, "اختر نموذجًا أولًا من الإعدادات."
+        if not p.get("optional_key") and not p.get("local") and not key:
+            return None, "حط مفتاح %s في الإعدادات أولًا." % (p.get("name") or prov)
+        if prov == "custom" and not providers.get_base(cfg, prov):
+            return None, "حط رابط المزوّد الخاص في الإعدادات أولًا."
+        return cfg, ""
+
+    def _save(self):
+        try:
+            memory_mod.save_session(self.history, self.summary)
+        except Exception:
+            pass
+
+    def _is_greeting(self, text):
+        t = (text or "").strip().lower()
+        if not t or len(t) > 60:
+            return False
+        t = re.sub(r"[\u064B-\u0652]", "", t)
+        words = re.findall(r"[\w\u0600-\u06FF]+", t)
+        if not words or len(words) > 3:
+            return False
+        return all(w in GREETING_WORDS for w in words)
+
+    def _greeting_reply(self):
+        name = self.display_name()
+        who = ("يا " + name) if name else ""
+        opts = [
+            "أهلًا %s، كيف أقدر أساعدك؟" % who,
+            "هلا %s، وش تبغى نسوي؟" % who,
+            "أهلًا بك %s، أنا جاهز." % who,
+        ]
+        return re.sub(r"\s+", " ", opts[int(time.time()) % len(opts)]).strip()
+
+    def _expression_for(self, text):
+        t = text or ""
+        if any(w in t for w in ("عذر", "ما قدرت", "تعذّر", "فشل", "خطأ", "ما لقيت")):
+            if any(w in t for w in ("ثاني مرة", "للأسف", "ما أقدر أبدًا")):
+                return "cry"
+            return "sad"
+        if any(w in t for w in ("لا يمكن", "ممنوع", "ما مسموح")):
+            return "angry"
+        return "happy"
+
+    # ---------- تحويل المرفقات ----------
+    def _ingest_files(self, text, files):
+        images = []
+        extra = []
+        for f in files or []:
+            try:
+                name = f.get("name") or "ملف"
+                mime = (f.get("mime") or "").lower()
+                raw_b64 = f.get("data") or ""
+                data = base64.b64decode(raw_b64) if raw_b64 else b""
+                if not data:
+                    continue
+                if mime.startswith("image/"):
+                    images.append({"mime": mime, "data": raw_b64})
+                elif mime == "application/pdf" or name.lower().endswith(".pdf"):
+                    tmp = os.path.join(tempfile.gettempdir(), "dazai_" + uuid.uuid4().hex[:8] + ".pdf")
+                    with open(tmp, "wb") as out:
+                        out.write(data)
+                    try:
+                        extra.append("[ملف PDF: %s]\n%s" % (name, pdf_tools.extract_text(tmp)[:9000]))
+                    finally:
+                        try:
+                            os.remove(tmp)
+                        except Exception:
+                            pass
+                elif name.lower().endswith((".txt", ".md", ".csv", ".json", ".py", ".js", ".html", ".css", ".xml", ".log")):
+                    extra.append("[ملف: %s]\n%s" % (name, data.decode("utf-8", "replace")[:9000]))
+                else:
+                    extra.append("[ملف مرفق: %s (%d بايت) — نوع غير مدعوم للقراءة المباشرة]" % (name, len(data)))
+            except Exception:
+                continue
+        if extra:
+            text = (text + "\n\n" + "\n\n".join(extra)).strip()
+        return text, images
+
+    # ---------- ضغط المحادثة ----------
+    def _history_size(self):
+        total = 0
+        for m in self.history:
+            total += len(m.get("text") or "")
+            total += len(str(m.get("result") or ""))
+        return total
+
+    def _maybe_compact(self, cfg):
+        if len(self.history) <= COMPACT_MSGS and self._history_size() <= COMPACT_CHARS:
+            return False
+        old = self.history[:-6]
+        keep = self.history[-6:]
+        if not old:
+            return False
+        lines = []
+        for m in old:
+            role = m.get("role")
+            if role == "user":
+                lines.append("المستخدم: " + (m.get("text") or "")[:1200])
+            elif role == "assistant":
+                lines.append("المساعد: " + (m.get("text") or "")[:800])
+                for c in m.get("calls") or []:
+                    lines.append("  (أداة: %s)" % c.get("name"))
+            elif role == "tool":
+                lines.append("نتيجة أداة %s: %s" % (m.get("name"), str(m.get("result") or "")[:300]))
+        convo = "\n".join(lines)[:12000]
+        summary = ""
+        try:
+            res = providers.generate(
+                cfg.get("provider"), cfg.get("model"),
+                [{"role": "user", "text": "لخّص المحادثة التالية في نقاط قصيرة بالعربية تحفظ المهام والقرارات والحقائق المهمة فقط:\n\n" + convo}],
+                tools=None,
+                system="أنت تلخّص محادثة سابقة بين مستخدم ومساعده. اكتب ملخصًا مختصرًا بالعربية بدون إيموجي.",
+            )
+            summary = (res.get("text") or "").strip()
+        except Exception:
+            summary = ""
+        if summary:
+            self.summary = ((self.summary + "\n" + summary).strip())[-4000:]
+        self.history = keep
+        self.emit({"type": "compacted", "text": "صارت المحادثة طويلة — لخصت الجزء القديم ووفّرت توكن."})
+        return True
+
+    # ---------- خطوة الموديل ----------
+    def _system_text(self):
+        parts = [SYSTEM_PROMPT]
+        mem_ctx = self.mem.system_context()
+        if mem_ctx:
+            parts.append("\n[ذاكرة عن المستخدم]\n" + mem_ctx)
+        if self.summary:
+            parts.append("\n[ملخص المحادثة السابقة]\n" + self.summary)
+        now = time.strftime("%Y-%m-%d %H:%M")
+        parts.append("\n[الوقت الآن: %s]" % now)
+        return "\n".join(parts)
+
+    def _step(self):
+        cfg, err = self._cfg_or_error()
+        if err:
+            return {"reply": err, "pending": [], "expression": "sad", "tools": []}
+        try:
+            res = providers.generate(
+                cfg.get("provider"), cfg.get("model"), self.history,
+                tools=tools.TOOLS, system=self._system_text(),
+                key=providers.get_key(cfg, cfg.get("provider")),
+                base=providers.get_base(cfg, "custom") if cfg.get("provider") == "custom" else None,
+            )
+        except providers.ProviderError as e:
+            return {"reply": str(e), "pending": [], "expression": "sad", "tools": []}
+        except Exception:
+            return {"reply": "صار خطأ غير متوقع وأنا أجهّز الرد. جرّب مرة ثانية.", "pending": [], "expression": "sad", "tools": []}
+
+        text = (res.get("text") or "").strip()
+        calls = res.get("calls") or []
+        if not calls:
+            reply = text or "تم."
+            self.history.append({"role": "assistant", "text": reply})
+            self._save()
+            return {"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": []}
+
+        clean_calls = []
+        pending_out = []
+        for c in calls:
+            cid = c.get("id") or ("call_" + uuid.uuid4().hex[:10])
+            name = c.get("name") or ""
+            args = c.get("args") or {}
+            if name not in tools.TOOL_NAMES:
+                continue
+            clean_calls.append({"id": cid, "name": name, "args": args})
+            item = {"id": cid, "name": name, "args": args, "preview": tools.preview(name, args), "quick": False}
+            self.pending[cid] = item
+            self.pending_order.append(cid)
+            pending_out.append({"id": cid, "name": name, "preview": item["preview"]})
+        if not clean_calls:
+            reply = text or "ما قدرت أحدد أداة مناسبة لهذا الطلب."
+            self.history.append({"role": "assistant", "text": reply})
+            self._save()
+            return {"reply": reply, "pending": [], "expression": "sad", "tools": []}
+        self.history.append({"role": "assistant", "text": text, "calls": clean_calls})
+        return {"reply": text, "pending": pending_out, "expression": "thinking", "tools": []}
+
+    # ---------- الواجهة العامة ----------
+    def chat(self, text, files=None, source="ui"):
+        with self.lock:
+            text = (text or "").strip()
+            if not text and not files:
+                return {"reply": "اكتب شيئًا أو أرفق ملفًا.", "pending": [], "expression": "happy", "tools": []}
+            text, images = self._ingest_files(text, files)
+            self.mem.learn(text)
+            if self._is_greeting(text) and not images:
+                reply = self._greeting_reply()
+                self.history.append({"role": "user", "text": text})
+                self.history.append({"role": "assistant", "text": reply})
+                self._save()
+                return {"reply": reply, "pending": [], "expression": "happy", "tools": []}
+            entry = {"role": "user", "text": text}
+            if images:
+                entry["images"] = images
+            self.history.append(entry)
+            cfg = load_config()
+            self._maybe_compact(cfg)
+            return self._step()
+
+    def resolve(self, decisions):
+        """decisions: {call_id: True/False}. ينفّذ الموافق عليه ويرفض غيره ثم يكمل مع الموديل."""
+        with self.lock:
+            if not self.pending:
+                return {"reply": "ما فيه أمر معلّق للموافقة.", "pending": [], "expression": "happy", "tools": []}
+            results = []
+            quick_results = []
+            remaining = []
+            for cid in list(self.pending_order):
+                if cid not in self.pending:
+                    continue
+                if cid not in decisions:
+                    remaining.append(cid)
+                    continue
+                item = self.pending.pop(cid)
+                approved = bool(decisions.get(cid))
+                if approved:
+                    ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
+                           "allow_mouse": bool(load_config().get("allow_mouse", True))}
+                    result = tools.execute(item["name"], item["args"], ctx)
+                else:
+                    result = "المستخدم رفض تنفيذ هذا الأمر."
+                results.append({"name": item["name"], "approved": approved, "result": str(result)[:600]})
+                self.history.append({"role": "tool", "call_id": cid, "name": item["name"], "result": str(result)[:6000]})
+                if item.get("quick"):
+                    quick_results.append((item, approved, result))
+            self.pending_order = [c for c in self.pending_order if c in self.pending]
+            if remaining:
+                pend_out = []
+                for cid in remaining:
+                    it = self.pending[cid]
+                    pend_out.append({"id": cid, "name": it["name"], "preview": it["preview"]})
+                return {"reply": "", "pending": pend_out, "expression": "thinking", "tools": results}
+            if quick_results:
+                parts = []
+                for item, approved, result in quick_results:
+                    title = tools.preview(item["name"], item["args"]).split("\n")[0]
+                    if approved:
+                        parts.append("%s: %s" % (title, str(result)[:2000]))
+                    else:
+                        parts.append("%s: رفضت" % title)
+                reply = "\n".join(parts)
+                self.history.append({"role": "assistant", "text": reply})
+                self._save()
+                return {"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": results}
+            out = self._step()
+            out["tools"] = results + (out.get("tools") or [])
+            return out
+
+    def queue_tool(self, name, args):
+        """زر سريع: يضيف أمرًا معلّقًا للموافقة بدون استدعاء الموديل."""
+        with self.lock:
+            if name not in tools.TOOL_NAMES:
+                return {"error": "أداة غير معروفة"}
+            cid = "call_" + uuid.uuid4().hex[:10]
+            item = {"id": cid, "name": name, "args": args or {}, "preview": tools.preview(name, args or {}), "quick": True}
+            self.pending[cid] = item
+            self.pending_order.append(cid)
+            self.history.append({"role": "assistant", "text": "", "calls": [{"id": cid, "name": name, "args": args or {}}]})
+            return {"pending": [{"id": cid, "name": name, "preview": item["preview"]}], "expression": "thinking"}
+
+    def stop(self):
+        with self.lock:
+            for cid in list(self.pending_order):
+                item = self.pending.pop(cid, None)
+                if item:
+                    self.history.append({"role": "tool", "call_id": cid, "name": item["name"],
+                                         "result": "تم إيقاف المهمة بأمر المستخدم."})
+            self.pending_order = []
+            desktop.hide_wand()
+            desktop.OVERLAY.clear()
+            self._save()
+            return {"reply": "تم الإيقاف فورًا.", "pending": [], "expression": "happy", "tools": []}
+
+    def new_chat(self):
+        with self.lock:
+            desktop.OVERLAY.clear()
+            try:
+                from app.browser import BROWSER
+                if BROWSER.active():
+                    BROWSER.close()
+            except Exception:
+                pass
+            self.history = []
+            self.summary = ""
+            self.pending = {}
+            self.pending_order = []
+            self._save()
+            return {"ok": True}
+
+    def read_screen(self, question):
+        path, err = desktop.screenshot()
+        if err:
+            return err
+        try:
+            with open(path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode()
+        except Exception:
+            return "ما قدرت أقرأ صورة الشاشة."
+        cfg, err = self._cfg_or_error()
+        if err:
+            return err
+        try:
+            res = providers.generate(
+                cfg.get("provider"), cfg.get("model"),
+                [{"role": "user", "text": str(question or "وش ظاهر في الشاشة؟ اشرح الخطأ ببساطة."),
+                  "images": [{"mime": "image/png", "data": b64}]}],
+                tools=None,
+                system="أنت تقرأ صورة شاشة كمبيوتر وتشرح للمستخدم بالعربية ببساطة وبدون إيموجي. إذا فيه رسالة خطأ اشرحها واقترح الحل.",
+            )
+            return (res.get("text") or "").strip() or "ما قدرت أقرأ الشاشة."
+        except providers.ProviderError as e:
+            return "ما قدرت أقرأ الشاشة بهذا النموذج. جرّب نموذج يقرأ الصور. التفصيل: " + str(e)
+        except Exception:
+            return "ما قدرت أقرأ الشاشة الآن."
