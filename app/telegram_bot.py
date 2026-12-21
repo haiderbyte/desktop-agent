@@ -63,25 +63,29 @@ class TelegramBot:
         except Exception:
             return None, "ما قدرت أتصل بتيليجرام. تأكد من الإنترنت ومن التوكن."
 
-    def start(self):
-        if self.thread and self.thread.is_alive():
-            return
-        self.stop_flag.clear()
-        self.thread = threading.Thread(target=self._loop, daemon=True)
+    def _start_thread(self):
+        flag = threading.Event()
+        self.stop_flag = flag
+        self.thread = threading.Thread(target=self._loop, args=(flag,), daemon=True)
         self.thread.start()
 
+    def start(self):
+        if self.thread and self.thread.is_alive() and not self.stop_flag.is_set():
+            return
+        self._start_thread()
+
     def stop(self):
-        self.stop_flag.set()
+        try:
+            self.stop_flag.set()
+        except Exception:
+            pass
 
     def restart(self):
         self.stop()
-        time.sleep(0.3)
-        self.stop_flag.clear()
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.thread.start()
+        self._start_thread()
 
-    def _loop(self):
-        while not self.stop_flag.is_set():
+    def _loop(self, stop_flag):
+        while not stop_flag.is_set():
             cfg = self._cfg()
             tg = cfg.get("telegram") or {}
             token = (tg.get("token") or "").strip()
