@@ -16,7 +16,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install pyinstaller pillow pypdf
+        run: pip install pyinstaller pillow pypdf pywebview pythonnet
 
       - name: Smoke check (headless)
         run: python tests/smoke_check.py
@@ -28,6 +28,9 @@ jobs:
           --add-data "ui.html;."
           --add-data "assets;assets"
           --hidden-import pypdf
+          --collect-all webview
+          --hidden-import webview.platforms.edgechromium
+          --hidden-import clr
           agent.py
 
       - name: Build installer

@@ -5,6 +5,7 @@
 ## المزايا
 
 - **الشخصية الجانبية**: صور دزاي (مبتسم، زعلان، باكي، متضايق، مفكّر) تتبدّل تلقائيًا، فقاعة كلام ترحّب باسمك، ومؤشرات «يفكر… / يكتب…». كلها محلية وتشتغل بدون إنترنت.
+- **نافذة تطبيق حقيقية**: يفتح DazaiDesktop في نافذة Windows مستقلة بمحرك WebView2 المدمج في ويندوز 10/11 (عبر pywebview EdgeChromium) بأيقونة دزاي وعنوان التطبيق وبدون شريط متصفح، ومع نافذة Edge --app احتياطية إذا لم يتوفر WebView2.
 - **واجهة مرتّبة**: شريط جانبي بأيقونات موحّدة وبدون إيموجي، محادثة بتباعد وقراءة عربية مريحة، بطاقات نشاط وتفاصيل أدوات واضحة، وقسم طرفية أسود أنيق.
 - **مزوّدات متعددة**: Google Gemini، OpenRouter، Groq، OpenAI، Anthropic، مزوّد خاص (أي رابط متوافق مع OpenAI)، وOllama وLM Studio المحليان.
 - **قائمة نماذج ذكية**: تستخدم المفتاح المكتوب مباشرة بدون حفظ، تخفي نماذج الصوت والتضمين، وتبيّن أي نموذج يدعم الأدوات والملفات.
@@ -31,9 +32,10 @@
 ## البناء محليًا
 
 ```powershell
-pip install pyinstaller pillow pypdf
+pip install pyinstaller pillow pypdf pywebview pythonnet
 pyinstaller --onefile --windowed --name DazaiDesktop --icon assets/icon.ico `
-  --add-data "ui.html;." --add-data "assets;assets" --hidden-import pypdf agent.py
+  --add-data "ui.html;." --add-data "assets;assets" --hidden-import pypdf `
+  --collect-all webview --hidden-import webview.platforms.edgechromium --hidden-import clr agent.py
 ```
 
 ولتجهيز المثبّت: ثبّت Inno Setup ثم شغّل:
