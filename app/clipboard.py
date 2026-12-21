@@ -8,14 +8,33 @@ import threading
 import time
 
 IS_WIN = os.name == "nt"
+_API = {"user32": None, "kernel32": None}
+
+
+def _win_api():
+    if _API["user32"] is None:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_int
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_int
+        user32.GetClipboardData.argtypes = [ctypes.c_uint]
+        user32.GetClipboardData.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_int
+        _API["user32"] = user32
+        _API["kernel32"] = kernel32
+    return _API["user32"], _API["kernel32"]
 
 
 def _get_clipboard_text():
     if not IS_WIN:
         return ""
     try:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32, kernel32 = _win_api()
         if not user32.OpenClipboard(None):
             return ""
         try:
@@ -23,7 +42,6 @@ def _get_clipboard_text():
             handle = user32.GetClipboardData(CF_UNICODETEXT)
             if not handle:
                 return ""
-            kernel32.GlobalLock.restype = ctypes.c_void_p
             ptr = kernel32.GlobalLock(handle)
             if not ptr:
                 return ""
