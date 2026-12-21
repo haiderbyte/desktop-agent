@@ -21,21 +21,45 @@ class _BLOB(ctypes.Structure):
     _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.c_void_p)]
 
 
+_CRYPTO = {"crypt32": None, "kernel32": None}
+
+
+def _win_crypto():
+    if _CRYPTO["crypt32"] is None:
+        crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        blob_p = ctypes.POINTER(_BLOB)
+        crypt32.CryptProtectData.argtypes = [
+            blob_p, ctypes.c_wchar_p, blob_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint32, blob_p]
+        crypt32.CryptProtectData.restype = ctypes.c_int
+        crypt32.CryptUnprotectData.argtypes = [
+            blob_p, ctypes.c_void_p, blob_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint32, blob_p]
+        crypt32.CryptUnprotectData.restype = ctypes.c_int
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        _CRYPTO["crypt32"] = crypt32
+        _CRYPTO["kernel32"] = kernel32
+    return _CRYPTO["crypt32"], _CRYPTO["kernel32"]
+
+
 def _protect(data):
     if os.name != "nt" or not data:
         return data
     try:
+        crypt32, kernel32 = _win_crypto()
         buf = ctypes.create_string_buffer(data, len(data))
         inp = _BLOB(len(data), ctypes.cast(buf, ctypes.c_void_p))
         out = _BLOB()
-        ok = ctypes.windll.crypt32.CryptProtectData(
+        ok = crypt32.CryptProtectData(
             ctypes.byref(inp), "DazaiDesktop", None, None, None, 1, ctypes.byref(out))
         if not ok:
             return data
         try:
             return ctypes.string_at(out.pbData, out.cbData)
         finally:
-            ctypes.windll.kernel32.LocalFree(out.pbData)
+            kernel32.LocalFree(out.pbData)
     except Exception:
         return data
 
@@ -44,17 +68,18 @@ def _unprotect(data):
     if os.name != "nt" or not data:
         return data
     try:
+        crypt32, kernel32 = _win_crypto()
         buf = ctypes.create_string_buffer(data, len(data))
         inp = _BLOB(len(data), ctypes.cast(buf, ctypes.c_void_p))
         out = _BLOB()
-        ok = ctypes.windll.crypt32.CryptUnprotectData(
+        ok = crypt32.CryptUnprotectData(
             ctypes.byref(inp), None, None, None, None, 1, ctypes.byref(out))
         if not ok:
             return data
         try:
             return ctypes.string_at(out.pbData, out.cbData)
         finally:
-            ctypes.windll.kernel32.LocalFree(out.pbData)
+            kernel32.LocalFree(out.pbData)
     except Exception:
         return data
 
