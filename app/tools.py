@@ -1,0 +1,486 @@
+# -*- coding: utf-8 -*-
+"""أدوات التطبيق: تعريفاتها للموديل، معاينة كل أمر للموافقة، وتنفيذه."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+
+from app import desktop, monitor, pdf_tools
+from app import browser as browser_mod
+from app.config import USER_HOME
+
+S = {"type": "string"}
+N = {"type": "number"}
+B = {"type": "boolean"}
+
+
+def _schema(props=None, required=None):
+    return {"type": "object", "properties": props or {}, "required": required or []}
+
+
+TOOLS = [
+    {
+        "name": "run_command",
+        "description": "تنفيذ أمر PowerShell على الجهاز (بعد موافقة المستخدم).",
+        "parameters": _schema({"command": S, "cwd": S}, ["command"]),
+    },
+    {
+        "name": "list_dir",
+        "description": "عرض محتويات مجلد.",
+        "parameters": _schema({"path": S}, ["path"]),
+    },
+    {
+        "name": "read_file",
+        "description": "قراءة ملف نصي أو استخراج نص من PDF.",
+        "parameters": _schema({"path": S}, ["path"]),
+    },
+    {
+        "name": "write_file",
+        "description": "كتابة أو إنشاء ملف نصي.",
+        "parameters": _schema({"path": S, "content": S}, ["path", "content"]),
+    },
+    {
+        "name": "search_files",
+        "description": "بحث في ملفات الجهاز بالاسم والمعنى (كلمات مفتاحية).",
+        "parameters": _schema({"query": S, "folder": S}, ["query"]),
+    },
+    {
+        "name": "move_mouse",
+        "description": "تحريك المؤشر الخاص (عصا سحرية) إلى إحداثيات الشاشة والضغط هناك.",
+        "parameters": _schema({"x": N, "y": N}, ["x", "y"]),
+    },
+    {
+        "name": "mouse_click",
+        "description": "الضغط بزر الفأرة في المكان الحالي.",
+        "parameters": _schema({"button": S, "double": B}),
+    },
+    {
+        "name": "type_text",
+        "description": "كتابة نص (يدعم العربية) في الحقل النشط.",
+        "parameters": _schema({"text": S}, ["text"]),
+    },
+    {
+        "name": "press_key",
+        "description": "ضغط زر أو اختصار مثل enter أو ctrl+c.",
+        "parameters": _schema({"key": S}, ["key"]),
+    },
+    {
+        "name": "screenshot",
+        "description": "التقاط صورة للشاشة وحفظها.",
+        "parameters": _schema({}),
+    },
+    {
+        "name": "read_screen",
+        "description": "قراءة الشاشة وشرح الخطأ الظاهر فيها باستخدام نموذج يرى الصور.",
+        "parameters": _schema({"question": S}),
+    },
+    {
+        "name": "draw_overlay",
+        "description": "الرسم فوق الشاشة: دوائر وأسهم وملاحظات لتعليم المستخدم مكان زر.",
+        "parameters": _schema({"marks": S, "duration": N}, ["marks"]),
+    },
+    {
+        "name": "open_url",
+        "description": "فتح رابط في المتصفح الافتراضي.",
+        "parameters": _schema({"url": S}, ["url"]),
+    },
+    {
+        "name": "open_app",
+        "description": "فتح برنامج مثبت على الجهاز بالاسم.",
+        "parameters": _schema({"name": S}, ["name"]),
+    },
+    {
+        "name": "clipboard",
+        "description": "قراءة الحافظة أو الكتابة فيها.",
+        "parameters": _schema({"action": S, "text": S}, ["action"]),
+    },
+    {
+        "name": "pdf",
+        "description": "أدوات PDF: split تقسيم، merge دمج، extract استخراج نص.",
+        "parameters": _schema({"action": S, "path": S, "paths": {"type": "array", "items": S}, "pages": S, "out": S}, ["action"]),
+    },
+    {
+        "name": "organize_downloads",
+        "description": "ترتيب مجلد التنزيلات في مجلدات حسب نوع الملف.",
+        "parameters": _schema({}),
+    },
+    {
+        "name": "session_summary",
+        "description": "جمع الملفات المتغيرة آخر فترة لتلخيص الجلسة.",
+        "parameters": _schema({"minutes": N}),
+    },
+    {
+        "name": "system_status",
+        "description": "حالة الجهاز: معالج، ذاكرة، قرص، بطارية.",
+        "parameters": _schema({}),
+    },
+    {
+        "name": "browser",
+        "description": "المتصفح الخاص المعزول: open رابط، text قراءة الصفحة، click على نص أو عنصر، type كتابة، enter، back، screenshot، close.",
+        "parameters": _schema({"action": S, "url": S, "target": S, "value": S}, ["action"]),
+    },
+    {
+        "name": "remember_fact",
+        "description": "حفظ حقيقة عن المستخدم في الذاكرة المشفّرة.",
+        "parameters": _schema({"text": S}, ["text"]),
+    },
+    {
+        "name": "search_memory",
+        "description": "البحث في الذاكرة عمّا تعلّمته عن المستخدم.",
+        "parameters": _schema({"query": S}, ["query"]),
+    },
+    {
+        "name": "local_model",
+        "description": "النماذج المحلية: status حالة Ollama وLM Studio، advice نصيحة للجهاز، download تنزيل نموذج (choice: light أو strong).",
+        "parameters": _schema({"action": S, "choice": S}, ["action"]),
+    },
+]
+
+TOOL_NAMES = {t["name"] for t in TOOLS}
+
+
+def preview(name, a):
+    a = a or {}
+    if name == "run_command":
+        c = str(a.get("command", ""))
+        cwd = a.get("cwd")
+        return "تنفيذ أمر PowerShell" + (" في " + cwd if cwd else "") + ":\n" + c[:600]
+    if name == "list_dir":
+        return "عرض محتويات المجلد: " + str(a.get("path", ""))
+    if name == "read_file":
+        return "قراءة الملف: " + str(a.get("path", ""))
+    if name == "write_file":
+        return "كتابة ملف: %s (%d حرف)" % (a.get("path", ""), len(str(a.get("content", ""))))
+    if name == "search_files":
+        return "بحث في الملفات عن: " + str(a.get("query", ""))
+    if name == "move_mouse":
+        return "تحريك المؤشر الخاص إلى (%s, %s) والضغط هناك" % (a.get("x"), a.get("y"))
+    if name == "mouse_click":
+        return "الضغط بزر الفأرة (%s)%s" % (a.get("button") or "left", " مرتين" if a.get("double") else "")
+    if name == "type_text":
+        return "كتابة نص في الحقل النشط:\n" + str(a.get("text", ""))[:300]
+    if name == "press_key":
+        return "ضغط الزر: " + str(a.get("key", ""))
+    if name == "screenshot":
+        return "التقاط صورة للشاشة"
+    if name == "read_screen":
+        return "قراءة الشاشة وشرح الخطأ"
+    if name == "draw_overlay":
+        return "الرسم فوق الشاشة (تعليم مكان)"
+    if name == "open_url":
+        return "فتح الرابط: " + str(a.get("url", ""))[:300]
+    if name == "open_app":
+        return "فتح البرنامج: " + str(a.get("name", ""))
+    if name == "clipboard":
+        base = "قراءة الحافظة" if a.get("action") == "read" else "الكتابة في الحافظة"
+        return base + ((": " + str(a.get("text", ""))[:200]) if a.get("action") != "read" else "")
+    if name == "pdf":
+        return "عملية PDF (%s)%s" % (a.get("action", ""), (": " + str(a.get("path", ""))) if a.get("path") else "")
+    if name == "organize_downloads":
+        return "ترتيب مجلد التنزيلات في مجلدات حسب النوع"
+    if name == "session_summary":
+        return "جمع تغييرات الملفات آخر %s دقيقة" % (a.get("minutes") or 60)
+    if name == "system_status":
+        return "قراءة حالة الجهاز"
+    if name == "browser":
+        act = a.get("action", "")
+        detail = a.get("url") or a.get("target") or a.get("value") or ""
+        return "المتصفح الخاص: %s %s" % (act, str(detail)[:200])
+    if name == "remember_fact":
+        return "حفظ في الذاكرة: " + str(a.get("text", ""))[:300]
+    if name == "search_memory":
+        return "البحث في الذاكرة عن: " + str(a.get("query", ""))
+    if name == "local_model":
+        return "النماذج المحلية: " + str(a.get("action", "")) + ((" " + str(a.get("choice", ""))) if a.get("choice") else "")
+    return name + " " + json.dumps(a, ensure_ascii=False)[:200]
+
+
+def _run_ps(command, cwd=None, timeout=120):
+    try:
+        p = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", command],
+            cwd=cwd or None, capture_output=True, text=True, timeout=timeout)
+        out = (p.stdout or "") + (("\n" + p.stderr) if p.stderr else "")
+        return (out.strip() or "(بدون ناتج)")[:6000]
+    except subprocess.TimeoutExpired:
+        return "انتهى الوقت (%d ثانية) بدون ما يخلص الأمر." % timeout
+    except FileNotFoundError:
+        return "ما لقيت PowerShell على الجهاز."
+    except Exception as e:
+        return "ما قدرت أنفّذ الأمر: " + str(e)
+
+
+def _clipboard(action, text=""):
+    if action == "read":
+        return _run_ps("Get-Clipboard -Raw", timeout=20)
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
+                       input=str(text or ""), text=True, timeout=20)
+        return "تمت الكتابة في الحافظة"
+    except Exception:
+        return "ما قدرت أكتب في الحافظة"
+
+
+def _read_file(path):
+    path = (path or "").strip().strip('"')
+    if not os.path.exists(path):
+        return "ما لقيت الملف: " + path
+    if path.lower().endswith(".pdf"):
+        try:
+            return pdf_tools.extract_text(path)
+        except Exception as e:
+            return "تعذّر قراءة PDF: " + str(e)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()[:12000]
+    except Exception as e:
+        return "ما قدرت أقرأ الملف: " + str(e)
+
+
+def _search_files(query, folder=None):
+    words = [w for w in re.split(r"\s+", (query or "").strip().lower()) if w]
+    if not words:
+        return "اكتب كلمة للبحث عنها."
+    root = folder or USER_HOME
+    skip = {"appdata", "node_modules", ".git", "windows", "program files", "program files (x86)",
+            "$recycle.bin", "programdata", ".cache", "venv", "__pycache__"}
+    text_ext = (".txt", ".md", ".py", ".js", ".ts", ".html", ".css", ".json", ".csv", ".xml", ".yml",
+                ".yaml", ".ini", ".log", ".java", ".kt", ".dart")
+    results = []
+    scanned = 0
+    content_checked = 0
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d.lower() not in skip and not d.startswith(".")]
+        for name in files:
+            scanned += 1
+            low = name.lower()
+            score = sum(2 for w in words if w in low)
+            path = os.path.join(base, name)
+            if score == 0 and content_checked < 120 and low.endswith(text_ext):
+                try:
+                    if os.path.getsize(path) < 120 * 1024:
+                        content_checked += 1
+                        with open(path, encoding="utf-8", errors="ignore") as f:
+                            body = f.read(4000).lower()
+                        score += sum(1 for w in words if w in body)
+                except Exception:
+                    pass
+            if score > 0:
+                results.append((score, path))
+            if scanned > 12000:
+                break
+        if scanned > 12000:
+            break
+    results.sort(key=lambda x: -x[0])
+    lines = [p for _, p in results[:12]]
+    return "\n".join(lines) if lines else "ما لقيت ملفات تطابق: " + query
+
+
+def _organize_downloads():
+    downloads = os.path.join(USER_HOME, "Downloads")
+    if not os.path.isdir(downloads):
+        return "ما لقيت مجلد التنزيلات."
+    groups = {
+        "صور": (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic"),
+        "مستندات": (".pdf", ".doc", ".docx", ".txt", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".md"),
+        "فيديو": (".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv"),
+        "صوت": (".mp3", ".wav", ".ogg", ".m4a", ".flac"),
+        "برامج": (".exe", ".msi", ".bat", ".cmd"),
+        "مضغوطات": (".zip", ".rar", ".7z", ".tar", ".gz"),
+        "أخرى": (),
+    }
+    moved = {}
+    errors = 0
+    for name in os.listdir(downloads):
+        src = os.path.join(downloads, name)
+        if not os.path.isfile(src) or name.lower().endswith((".crdownload", ".part", ".tmp")):
+            continue
+        ext = os.path.splitext(name)[1].lower()
+        target = "أخرى"
+        for g, exts in groups.items():
+            if ext in exts:
+                target = g
+                break
+        dst_dir = os.path.join(downloads, target)
+        try:
+            os.makedirs(dst_dir, exist_ok=True)
+            dst = os.path.join(dst_dir, name)
+            if os.path.exists(dst):
+                base, e = os.path.splitext(name)
+                dst = os.path.join(dst_dir, "%s-%d%s" % (base, int(time.time()), e))
+            shutil.move(src, dst)
+            moved[target] = moved.get(target, 0) + 1
+        except Exception:
+            errors += 1
+    if not moved:
+        return "التنزيلات مرتبة أصلًا." + ((" (%d ملف ما قدرت أنقله)" % errors) if errors else "")
+    summary = "، ".join("%s: %d" % (k, v) for k, v in moved.items())
+    return "رتبت التنزيلات — " + summary + ((" (فشل %d ملف)" % errors) if errors else "")
+
+
+def _session_summary(minutes=60):
+    minutes = max(5, min(int(minutes or 60), 720))
+    cutoff = time.time() - minutes * 60
+    roots = [os.path.join(USER_HOME, n) for n in ("Desktop", "Documents", "Downloads")]
+    found = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ("node_modules", "appdata")]
+            for name in files:
+                p = os.path.join(base, name)
+                try:
+                    st = os.stat(p)
+                    if st.st_mtime >= cutoff:
+                        found.append((st.st_mtime, p))
+                except Exception:
+                    pass
+    found.sort(reverse=True)
+    if not found:
+        return "ما تغير ملف بعشرات الدقائق الأخيرة في سطح المكتب والمستندات والتنزيلات."
+    return "ملفات تغيرت آخر %d دقيقة:\n" % minutes + "\n".join(p for _, p in found[:40])
+
+
+def execute(name, a, ctx=None):
+    """تنفيذ أداة بعد الموافقة. ctx يحمل memory_store وengine اختياريين."""
+    ctx = ctx or {}
+    a = a or {}
+    try:
+        if name == "run_command":
+            return _run_ps(str(a.get("command", "")), a.get("cwd"))
+        if name == "list_dir":
+            path = a.get("path") or USER_HOME
+            try:
+                items = os.listdir(path)
+                return "\n".join(items[:200]) or "(المجلد فارغ)"
+            except Exception as e:
+                return "ما قدرت أقرأ المجلد: " + str(e)
+        if name == "read_file":
+            return _read_file(a.get("path", ""))
+        if name == "write_file":
+            p = str(a.get("path", "")).strip()
+            if not p:
+                return "ما حددت مسار الملف."
+            try:
+                os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(str(a.get("content", "")))
+                return "تمت كتابة الملف: " + p
+            except Exception as e:
+                return "ما قدرت أكتب الملف: " + str(e)
+        if name == "search_files":
+            return _search_files(a.get("query", ""), a.get("folder"))
+        if name == "move_mouse":
+            if not ctx.get("allow_mouse", True):
+                return "التحكم بالمؤشر مقفل من الإعدادات."
+            return desktop.move_cursor(a.get("x", 0), a.get("y", 0))
+        if name == "mouse_click":
+            return desktop.click(a.get("button") or "left", bool(a.get("double")))
+        if name == "type_text":
+            return desktop.type_text(a.get("text", ""))
+        if name == "press_key":
+            return desktop.press_key(a.get("key", ""))
+        if name == "screenshot":
+            path, err = desktop.screenshot()
+            if err:
+                return err
+            return "حفظت لقطة الشاشة: " + path
+        if name == "read_screen":
+            engine = ctx.get("engine")
+            if engine is None:
+                return "ما قدرت أقرأ الشاشة الآن."
+            return engine.read_screen(a.get("question") or "وش ظاهر في الشاشة؟ وهل فيه خطأ؟ اشرحه ببساطة.")
+        if name == "draw_overlay":
+            marks = a.get("marks")
+            if isinstance(marks, str):
+                try:
+                    marks = json.loads(marks)
+                except Exception:
+                    return "صيغة العلامات غلط. اكتبها JSON مثل [{\"type\":\"circle\",\"x\":100,\"y\":100,\"w\":80,\"h\":40}]"
+            return desktop.draw_overlay(marks, float(a.get("duration") or 7))
+        if name == "open_url":
+            return desktop.open_url(str(a.get("url", "")))
+        if name == "open_app":
+            return desktop.open_app(str(a.get("name", "")))
+        if name == "clipboard":
+            return _clipboard(a.get("action") or "read", a.get("text", ""))
+        if name == "pdf":
+            act = (a.get("action") or "").lower()
+            if act == "extract":
+                return pdf_tools.extract_text(a.get("path", ""), a.get("pages"))
+            if act == "split":
+                return pdf_tools.split_pdf(a.get("path", ""), a.get("pages") or "", a.get("out"))
+            if act == "merge":
+                return pdf_tools.merge_pdfs(a.get("paths") or [], a.get("out"))
+            return "عملية PDF غير معروفة."
+        if name == "organize_downloads":
+            return _organize_downloads()
+        if name == "session_summary":
+            return _session_summary(a.get("minutes") or 60)
+        if name == "system_status":
+            return monitor.status_text()
+        if name == "browser":
+            act = (a.get("action") or "").lower()
+            b = browser_mod.BROWSER
+            if act == "open":
+                return b.open(str(a.get("url", "")))
+            if act == "text":
+                b.ensure()
+                return b.text()
+            if act == "click":
+                b.ensure()
+                return b.click(a.get("target") or "")
+            if act == "type":
+                b.ensure()
+                return b.type_text(a.get("target"), a.get("value") or "")
+            if act == "enter":
+                b.ensure()
+                return b.press_enter()
+            if act == "back":
+                b.ensure()
+                return b.back()
+            if act == "screenshot":
+                b.ensure()
+                return "حفظت صورة الصفحة: " + b.screenshot()
+            if act == "close":
+                return b.close()
+            return "إجراء متصفح غير معروف."
+        if name == "remember_fact":
+            mem = ctx.get("memory")
+            if mem is None:
+                return "الذاكرة غير متاحة الآن."
+            item = mem.add_fact(a.get("text", ""), "assistant")
+            return "حفظت في الذاكرة: " + ((item or {}).get("text") or a.get("text", ""))
+        if name == "search_memory":
+            mem = ctx.get("memory")
+            if mem is None:
+                return "الذاكرة غير متاحة الآن."
+            items = mem.search(a.get("query", ""))
+            return "\n".join("- " + f["text"] for f in items) if items else "ما لقيت شي في الذاكرة عن هذا."
+        if name == "local_model":
+            from app import local_models
+            act = (a.get("action") or "status").lower()
+            if act == "status":
+                d = local_models.detect()
+                lines = []
+                lines.append("Ollama: " + ("شغّال" if d["ollama"]["running"] else ("مثبّت لكن مو شغّال" if d["ollama"]["installed"] else "غير مثبّت")))
+                if d["ollama"]["models"]:
+                    lines.append("نماذج Ollama: " + "، ".join(d["ollama"]["models"]))
+                lines.append("LM Studio: " + ("شغّال" if d["lmstudio"]["running"] else "غير شغّال"))
+                if d["lmstudio"]["models"]:
+                    lines.append("نماذج LM Studio: " + "، ".join(d["lmstudio"]["models"]))
+                return "\n".join(lines)
+            if act == "advice":
+                return local_models.advice()["advice"]
+            if act == "download":
+                choice = (a.get("choice") or "light").lower()
+                emit = ctx.get("emit") or (lambda m: None)
+                local_models.download_async(choice, lambda msg: emit({"type": "local_progress", "text": msg}))
+                return "ابدأت تنزيل النموذج المحلي (%s). بيوصلك التقدّم في الواجهة." % choice
+            return "إجراء غير معروف للنماذج المحلية."
+        return "أداة غير معروفة: " + name
+    except Exception as e:
+        return "تعذّر تنفيذ الأمر: " + str(e)
