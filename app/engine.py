@@ -29,6 +29,16 @@ GREETING_WORDS = {
     "شلونك", "وش", "أخبارك", "اخبارك", "يا", "صديقي",
 }
 
+GREETING_PHRASES = {
+    "مرحبا", "مرحبتين", "هلا", "اهلا", "أهلا", "اهلين", "أهلين", "هلاين",
+    "السلام عليكم", "سلام عليكم", "السلام عليكم ورحمة الله", "السلام عليكم ورحمة الله وبركاته",
+    "صباح الخير", "صباح النور", "مساء الخير", "مساء النور", "صباح الورد", "مساء الورد",
+    "كيف حالك", "كيف الحال", "كيف حالك اليوم", "كيف يومك", "وش اخبارك", "ايش اخبارك",
+    "وش الأخبار", "ايش الأخبار", "وش الاخبار", "ايش الاخبار", "هاي", "هلو", "هالو", "hi", "hello", "hey", "yo",
+    "مرحبا بك", "اهلا وسهلا", "أهلا وسهلا", "تصبح على خير", "تصبحون على خير",
+    "صباح الخير يا صديقي", "كيفك يا صديقي",
+}
+
 COMPACT_MSGS = 24
 COMPACT_CHARS = 26000
 
@@ -77,6 +87,10 @@ class Engine:
         if not t or len(t) > 60:
             return False
         t = re.sub(r"[\u064B-\u0652]", "", t)
+        t = re.sub(r"[؟?!.،,]+", " ", t)
+        t = re.sub(r"\s+", " ", t).strip()
+        if t in GREETING_PHRASES:
+            return True
         words = re.findall(r"[\w\u0600-\u06FF]+", t)
         if not words or len(words) > 3:
             return False
@@ -148,8 +162,10 @@ class Engine:
     def _maybe_compact(self, cfg):
         if len(self.history) <= COMPACT_MSGS and self._history_size() <= COMPACT_CHARS:
             return False
-        old = self.history[:-6]
         keep = self.history[-6:]
+        while keep and keep[0].get("role") != "user":
+            keep = keep[1:]
+        old = self.history[:len(self.history) - len(keep)]
         if not old:
             return False
         lines = []
@@ -165,19 +181,25 @@ class Engine:
                 lines.append("نتيجة أداة %s: %s" % (m.get("name"), str(m.get("result") or "")[:300]))
         convo = "\n".join(lines)[:12000]
         summary = ""
+        prov = cfg.get("provider")
         try:
             res = providers.generate(
-                cfg.get("provider"), cfg.get("model"),
+                prov, cfg.get("model"),
                 [{"role": "user", "text": "لخّص المحادثة التالية في نقاط قصيرة بالعربية تحفظ المهام والقرارات والحقائق المهمة فقط:\n\n" + convo}],
                 tools=None,
                 system="أنت تلخّص محادثة سابقة بين مستخدم ومساعده. اكتب ملخصًا مختصرًا بالعربية بدون إيموجي.",
+                key=providers.get_key(cfg, prov),
+                base=providers.get_base(cfg, prov) if prov == "custom" else None,
             )
             summary = (res.get("text") or "").strip()
         except Exception:
             summary = ""
+        if not summary and convo:
+            summary = convo[:2000]
         if summary:
             self.summary = ((self.summary + "\n" + summary).strip())[-4000:]
         self.history = keep
+        self._save()
         self.emit({"type": "compacted", "text": "صارت المحادثة طويلة — لخصت الجزء القديم ووفّرت توكن."})
         return True
 
@@ -279,7 +301,15 @@ class Engine:
                 if approved:
                     ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
                            "allow_mouse": bool(load_config().get("allow_mouse", True))}
-                    result = tools.execute(item["name"], item["args"], ctx)
+                    mouse_tool = item["name"] in ("move_mouse", "mouse_click")
+                    if mouse_tool:
+                        desktop.STATE.begin_task(
+                            lambda reason, self=self: self.emit({"type": "notice", "text": reason}))
+                    try:
+                        result = tools.execute(item["name"], item["args"], ctx)
+                    finally:
+                        if mouse_tool:
+                            desktop.STATE.end_task()
                 else:
                     result = "المستخدم رفض تنفيذ هذا الأمر."
                 results.append({"name": item["name"], "approved": approved, "result": str(result)[:600]})
@@ -329,6 +359,7 @@ class Engine:
                     self.history.append({"role": "tool", "call_id": cid, "name": item["name"],
                                          "result": "تم إيقاف المهمة بأمر المستخدم."})
             self.pending_order = []
+            desktop.STATE.end_task()
             desktop.hide_wand()
             desktop.OVERLAY.clear()
             self._save()
