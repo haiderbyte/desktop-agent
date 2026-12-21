@@ -268,7 +268,13 @@ class Handler(BaseHTTPRequestHandler):
             cfg["keys"] = keys
         if "base_urls" in body and isinstance(body["base_urls"], dict):
             bu = dict(cfg.get("base_urls") or {})
-            bu.update({k: str(v).strip() for k, v in body["base_urls"].items() if v is not None})
+            for k, v in body["base_urls"].items():
+                if v is None:
+                    continue
+                val = str(v).strip()
+                if k == "custom" and not val and body.get("provider") != "custom":
+                    continue
+                bu[k] = val
             cfg["base_urls"] = bu
         if "custom_models" in body and isinstance(body["custom_models"], dict):
             cm = dict(cfg.get("custom_models") or {})
