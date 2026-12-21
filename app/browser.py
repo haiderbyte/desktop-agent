@@ -168,11 +168,45 @@ class BrowserController:
         except Exception:
             return []
 
+    def _find_ws_url(self, timeout=20):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for t in self._targets():
+                if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                    return t["webSocketDebuggerUrl"]
+            time.sleep(0.4)
+        return None
+
+    def _start_idle(self):
+        if not self._idle_started:
+            self._idle_started = True
+            threading.Thread(target=self._idle_loop, daemon=True).start()
+
+    def _drop_ws(self):
+        if self.ws is not None:
+            try:
+                self.ws.close()
+            except Exception:
+                pass
+            self.ws = None
+
     def ensure(self):
         with self.lock:
             if self.active() and self.ws is not None:
                 self.last_used = time.time()
                 return
+            if self.active() and self.port:
+                ws_url = self._find_ws_url(timeout=4)
+                if ws_url:
+                    try:
+                        self.ws = MiniWS(ws_url, timeout=25)
+                        self.last_used = time.time()
+                        self._start_idle()
+                        return
+                    except Exception:
+                        pass
+                self._kill()
+            self._drop_ws()
             exe = find_browser()
             if not exe:
                 raise CDPError("ما لقيت Edge ولا Chrome على جهازك.")
@@ -188,24 +222,13 @@ class BrowserController:
                 ])
             except Exception:
                 raise CDPError("ما قدرت أفتح المتصفح الخاص.")
-            ws_url = None
-            deadline = time.time() + 20
-            while time.time() < deadline:
-                for t in self._targets():
-                    if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
-                        ws_url = t["webSocketDebuggerUrl"]
-                        break
-                if ws_url:
-                    break
-                time.sleep(0.4)
+            ws_url = self._find_ws_url(timeout=20)
             if not ws_url:
                 self._kill()
                 raise CDPError("المتصفح فتح لكن ما قدرت أتصل فيه. جرّب مرة ثانية.")
             self.ws = MiniWS(ws_url, timeout=25)
             self.last_used = time.time()
-            if not self._idle_started:
-                self._idle_started = True
-                threading.Thread(target=self._idle_loop, daemon=True).start()
+            self._start_idle()
 
     def _idle_loop(self):
         while True:
@@ -222,16 +245,23 @@ class BrowserController:
             self.last_used = time.time()
             cid = self.next_id
             self.next_id += 1
-            self.ws.send_text(json.dumps({"id": cid, "method": method, "params": params or {}}))
-            deadline = time.time() + 30
-            while time.time() < deadline:
-                self.ws.sock.settimeout(max(1, deadline - time.time()))
-                msg = json.loads(self.ws.recv_text())
-                if msg.get("id") == cid:
-                    if "error" in msg:
-                        raise CDPError(str((msg["error"] or {}).get("message") or "خطأ في المتصفح"))
-                    return msg.get("result") or {}
-            raise CDPError("المتصفح تأخر في الرد")
+            try:
+                self.ws.send_text(json.dumps({"id": cid, "method": method, "params": params or {}}))
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    self.ws.sock.settimeout(max(1, deadline - time.time()))
+                    msg = json.loads(self.ws.recv_text())
+                    if msg.get("id") == cid:
+                        if "error" in msg:
+                            raise CDPError(str((msg["error"] or {}).get("message") or "خطأ في المتصفح"))
+                        return msg.get("result") or {}
+                self._drop_ws()
+                raise CDPError("المتصفح تأخر في الرد")
+            except CDPError:
+                raise
+            except Exception:
+                self._drop_ws()
+                raise CDPError("انقطع الاتصال بالمتصفح. جرّب مرة ثانية.")
 
     def evaluate(self, expression):
         r = self.cmd("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True})
