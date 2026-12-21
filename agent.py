@@ -9,7 +9,7 @@ import time
 import webbrowser
 
 from app import desktop, monitor, server
-from app.config import CFG_DIR, ensure_dirs, load_config
+from app.config import CFG_DIR, asset_path, ensure_dirs, load_config
 
 PORT_FILE = os.path.join(CFG_DIR, "server.port")
 
@@ -60,7 +60,81 @@ def _remove_port_file():
         pass
 
 
+def _set_window_icon(title):
+    """يضع أيقونة دزاي على نافذة WebView2 عبر رسالة Windows أصلية (بدون مكتبات إضافية)."""
+    if os.name != "nt":
+        return
+    try:
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                      ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.SendMessageW.restype = wintypes.LPARAM
+        hwnd = None
+        for _ in range(30):
+            hwnd = user32.FindWindowW(None, title)
+            if hwnd:
+                break
+            time.sleep(0.1)
+        if not hwnd:
+            return
+        icon = asset_path("icon.ico")
+        if not os.path.exists(icon):
+            return
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x00000010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        hicon = user32.LoadImageW(None, icon, IMAGE_ICON, 0, 0, LR_LOADFROMFILE)
+        if not hicon:
+            return
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon)
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon)
+    except Exception:
+        pass
+
+
+def _launch_webview(url):
+    """يفتح التطبيق في نافذة Windows أصلية بمحرك WebView2 المدمج في النظام.
+    يرجع True إذا اشتغلت النافذة وأُغلقت، وFalse إذا تعذّر إنشاء WebView2 (فنرجع لـ Edge --app)."""
+    try:
+        import webview
+    except Exception:
+        return False
+    storage = os.path.join(CFG_DIR, "webview")
+    try:
+        os.makedirs(storage, exist_ok=True)
+    except Exception:
+        storage = None
+    title = "DazaiDesktop"
+    try:
+        webview.create_window(
+            title, url, width=1180, height=820, min_size=(920, 620), background_color="#07130e")
+
+        def on_start():
+            _set_window_icon(title)
+
+        kwargs = {"gui": "edgechromium"}
+        if storage:
+            kwargs["private_mode"] = False
+            kwargs["storage_path"] = storage
+        try:
+            webview.start(on_start, **kwargs)
+        except TypeError:
+            # إصدارات pywebview أقدم: نجرب أبسط نداء
+            webview.start(on_start, gui="edgechromium")
+        return True
+    except Exception:
+        return False
+
+
 def _launch_window(url):
+    """طريقة احتياطية: نافذة Edge/Chrome بوضع --app إذا لم يتوفر WebView2."""
     profile = os.path.join(CFG_DIR, "app-window")
     os.makedirs(profile, exist_ok=True)
     for exe in ("msedge.exe", "chrome.exe"):
@@ -93,7 +167,9 @@ def main():
     if mutex is None and os.name == "nt":
         port = _existing_port()
         if port:
-            _launch_window(_app_url(port, _existing_token()))
+            url = _app_url(port, _existing_token())
+            if not _launch_webview(url):
+                _launch_window(url)
         return
     desktop.create_shortcut_if_missing()
     srv, port = server.serve()
@@ -104,23 +180,25 @@ def main():
         pass
     atexit.register(_remove_port_file)
     server.APP.start_background(port)
-    _launch_window(_app_url(port, server.AUTH_TOKEN))
+    url = _app_url(port, server.AUTH_TOKEN)
+    used_webview = _launch_webview(url)
+    if not used_webview:
+        _launch_window(url)
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
     try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
+        from app.browser import BROWSER
+        if BROWSER.active():
+            BROWSER.close()
+    except Exception:
         pass
-    finally:
-        try:
-            from app.browser import BROWSER
-            if BROWSER.active():
-                BROWSER.close()
-        except Exception:
-            pass
-        try:
-            os.remove(PORT_FILE)
-        except Exception:
-            pass
+    try:
+        os.remove(PORT_FILE)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
