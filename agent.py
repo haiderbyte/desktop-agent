@@ -4,23 +4,36 @@ import ctypes
 import os
 import subprocess
 import sys
+import time
 import webbrowser
 
 from app import desktop, monitor, server
 from app.config import CFG_DIR, ensure_dirs, load_config
+
+PORT_FILE = os.path.join(CFG_DIR, "server.port")
 
 
 def _single_instance():
     if os.name != "nt":
         return None
     try:
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.CreateMutexW(None, False, "Local\\\\DazaiDesktop_v3")
-        if kernel32.GetLastError() == 183:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, 0, "Local\\DazaiDesktop_v3")
+        if not handle or ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
             return None
         return handle
     except Exception:
         return None
+
+
+def _existing_port():
+    try:
+        with open(PORT_FILE, encoding="utf-8") as f:
+            return int((f.read() or "").strip())
+    except Exception:
+        return 0
 
 
 def _launch_window(url):
@@ -54,14 +67,23 @@ def main():
     ensure_dirs()
     mutex = _single_instance()
     if mutex is None and os.name == "nt":
+        port = _existing_port()
+        if port:
+            _launch_window("http://127.0.0.1:%d/" % port)
         return
     desktop.create_shortcut_if_missing()
     srv, port = server.serve()
+    try:
+        with open(PORT_FILE, "w", encoding="utf-8") as f:
+            f.write(str(port))
+    except Exception:
+        pass
     server.APP.start_background(port)
     url = "http://127.0.0.1:%d/" % port
     _launch_window(url)
     try:
-        srv.serve_forever()
+        while True:
+            time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
@@ -69,6 +91,10 @@ def main():
             from app.browser import BROWSER
             if BROWSER.active():
                 BROWSER.close()
+        except Exception:
+            pass
+        try:
+            os.remove(PORT_FILE)
         except Exception:
             pass
 
