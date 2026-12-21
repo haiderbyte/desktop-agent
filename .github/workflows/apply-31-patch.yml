@@ -2,11 +2,6 @@ name: Apply 3.1 patch
 
 on:
   workflow_dispatch:
-    inputs:
-      patch_url:
-        description: Patch download URL
-        required: true
-        type: string
 
 permissions:
   contents: write
@@ -20,15 +15,13 @@ jobs:
           fetch-depth: 0
 
       - name: Apply patch
-        env:
-          PATCH_URL: ${{ github.event.inputs.patch_url }}
         run: |
           set -e
-          curl -fsSL "$PATCH_URL" -o /tmp/feature.patch
+          cat .pally/chunk1.txt .pally/chunk2.txt .pally/chunk3.txt .pally/chunk4.txt .pally/chunk5.txt .pally/chunk6.txt | base64 -d | gunzip > /tmp/feature.patch
           git apply --whitespace=nowarn /tmp/feature.patch
           git config user.name "Osamu Dazai"
           git config user.email "dzarix34@gmail.com"
-          git rm -q .github/workflows/apply-31-patch.yml
+          git rm -q .github/workflows/apply-31-patch.yml .pally/chunk1.txt .pally/chunk2.txt .pally/chunk3.txt .pally/chunk4.txt .pally/chunk5.txt .pally/chunk6.txt
           git add -A
           git commit -m "feat: صفحة الأدوات والنشاط المباشر والطرفية وتلميع الواجهة (3.1.0)"
           git push origin HEAD:main
