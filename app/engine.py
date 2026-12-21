@@ -52,12 +52,29 @@ class Engine:
         self.pending = {}
         self.pending_order = []
         self.locked_check = None
+        self.activity = []
 
     def _locked(self):
         try:
             return bool(self.locked_check and self.locked_check())
         except Exception:
             return False
+
+    def _act(self, stage, text, **extra):
+        item = {"stage": stage, "text": text}
+        item.update(extra)
+        self.activity.append(item)
+        try:
+            ev = {"type": "activity", "stage": stage, "text": text}
+            ev.update(extra)
+            self.emit(ev)
+        except Exception:
+            pass
+        return item
+
+    def _with_activity(self, d):
+        d["activity"] = list(self.activity)
+        return d
 
     # ---------- أدوات مساعدة ----------
     def display_name(self):
@@ -228,7 +245,8 @@ class Engine:
     def _step(self):
         cfg, err = self._cfg_or_error()
         if err:
-            return {"reply": err, "pending": [], "expression": "sad", "tools": []}
+            self._act("error", "تعذّر إكمال الطلب: " + err)
+            return self._with_activity({"reply": err, "pending": [], "expression": "sad", "tools": []})
         try:
             res = providers.generate(
                 cfg.get("provider"), cfg.get("model"), self.history,
@@ -237,9 +255,12 @@ class Engine:
                 base=providers.get_base(cfg, "custom") if cfg.get("provider") == "custom" else None,
             )
         except providers.ProviderError as e:
-            return {"reply": str(e), "pending": [], "expression": "sad", "tools": []}
+            self._act("error", "تعذّر إكمال الرد: " + str(e))
+            return self._with_activity({"reply": str(e), "pending": [], "expression": "sad", "tools": []})
         except Exception:
-            return {"reply": "صار خطأ غير متوقع وأنا أجهّز الرد. جرّب مرة ثانية.", "pending": [], "expression": "sad", "tools": []}
+            msg = "صار خطأ غير متوقع وأنا أجهّز الرد. جرّب مرة ثانية."
+            self._act("error", "تعذّر إكمال الرد: " + msg)
+            return self._with_activity({"reply": msg, "pending": [], "expression": "sad", "tools": []})
 
         text = (res.get("text") or "").strip()
         calls = res.get("calls") or []
@@ -247,7 +268,7 @@ class Engine:
             reply = text or "تم."
             self.history.append({"role": "assistant", "text": reply})
             self._save()
-            return {"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": []}
+            return self._with_activity({"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": []})
 
         clean_calls = []
         pending_out = []
@@ -261,23 +282,27 @@ class Engine:
             item = {"id": cid, "name": name, "args": args, "preview": tools.preview(name, args), "quick": False}
             self.pending[cid] = item
             self.pending_order.append(cid)
-            pending_out.append({"id": cid, "name": name, "preview": item["preview"]})
+            name_ar = tools.tool_name_ar(name)
+            short = tools.tool_short(name)
+            self._act("tool", "فتح أداة: %s — %s" % (name_ar, short), name=name, name_ar=name_ar)
+            pending_out.append({"id": cid, "name": name, "name_ar": name_ar, "short": short,
+                                "preview": item["preview"]})
         if not clean_calls:
             reply = text or "ما قدرت أحدد أداة مناسبة لهذا الطلب."
             self.history.append({"role": "assistant", "text": reply})
             self._save()
-            return {"reply": reply, "pending": [], "expression": "sad", "tools": []}
+            return self._with_activity({"reply": reply, "pending": [], "expression": "sad", "tools": []})
         self.history.append({"role": "assistant", "text": text, "calls": clean_calls})
-        return {"reply": text, "pending": pending_out, "expression": "thinking", "tools": []}
+        return self._with_activity({"reply": text, "pending": pending_out, "expression": "thinking", "tools": []})
 
     # ---------- الواجهة العامة ----------
     def chat(self, text, files=None, source="ui"):
         with self.lock:
             if self._locked():
-                return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": []}
+                return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": [], "activity": []}
             text = (text or "").strip()
             if not text and not files:
-                return {"reply": "اكتب شيئًا أو أرفق ملفًا.", "pending": [], "expression": "happy", "tools": []}
+                return {"reply": "اكتب شيئًا أو أرفق ملفًا.", "pending": [], "expression": "happy", "tools": [], "activity": []}
             text, images = self._ingest_files(text, files)
             self.mem.learn(text)
             if self._is_greeting(text) and not images:
@@ -285,22 +310,24 @@ class Engine:
                 self.history.append({"role": "user", "text": text})
                 self.history.append({"role": "assistant", "text": reply})
                 self._save()
-                return {"reply": reply, "pending": [], "expression": "happy", "tools": []}
+                return {"reply": reply, "pending": [], "expression": "happy", "tools": [], "activity": []}
+            self.activity = []
             entry = {"role": "user", "text": text}
             if images:
                 entry["images"] = images
             self.history.append(entry)
             cfg = load_config()
             self._maybe_compact(cfg)
+            self._act("thinking", "يفكّر…")
             return self._step()
 
     def resolve(self, decisions):
         """decisions: {call_id: True/False}. ينفّذ الموافق عليه ويرفض غيره ثم يكمل مع الموديل."""
         with self.lock:
             if self._locked():
-                return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": []}
+                return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": [], "activity": list(self.activity)}
             if not self.pending:
-                return {"reply": "ما فيه أمر معلّق للموافقة.", "pending": [], "expression": "happy", "tools": []}
+                return self._with_activity({"reply": "ما فيه أمر معلّق للموافقة.", "pending": [], "expression": "happy", "tools": []})
             results = []
             quick_results = []
             remaining = []
@@ -312,7 +339,10 @@ class Engine:
                     continue
                 item = self.pending.pop(cid)
                 approved = bool(decisions.get(cid))
+                name_ar = tools.tool_name_ar(item["name"])
                 if approved:
+                    run_label = "ينفّذ PowerShell…" if item["name"] == "run_command" else ("ينفّذ %s…" % name_ar)
+                    self._act("run", run_label, name=item["name"], name_ar=name_ar)
                     ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
                            "allow_mouse": bool(load_config().get("allow_mouse", True))}
                     mouse_tool = item["name"] in ("move_mouse", "mouse_click")
@@ -321,12 +351,21 @@ class Engine:
                             lambda reason, self=self: self.emit({"type": "notice", "text": reason}))
                     try:
                         result = tools.execute(item["name"], item["args"], ctx)
+                    except Exception as exc:
+                        result = "تعذّر تنفيذ الأمر: " + str(exc)
                     finally:
                         if mouse_tool:
                             desktop.STATE.end_task()
                 else:
                     result = "المستخدم رفض تنفيذ هذا الأمر."
-                results.append({"name": item["name"], "approved": approved, "result": str(result)[:600]})
+                    self._act("rejected", "رفضت أداة: %s" % name_ar, name=item["name"], name_ar=name_ar)
+                if approved:
+                    short_result = str(result).replace("\n", " ").strip()
+                    if len(short_result) > 300:
+                        short_result = short_result[:300] + "…"
+                    self._act("result", "النتيجة: " + short_result, name=item["name"], name_ar=name_ar)
+                results.append({"name": item["name"], "name_ar": name_ar, "approved": approved,
+                                "result": str(result)[:1500]})
                 self.history.append({"role": "tool", "call_id": cid, "name": item["name"], "result": str(result)[:6000]})
                 if item.get("quick"):
                     quick_results.append((item, approved, result))
@@ -335,8 +374,9 @@ class Engine:
                 pend_out = []
                 for cid in remaining:
                     it = self.pending[cid]
-                    pend_out.append({"id": cid, "name": it["name"], "preview": it["preview"]})
-                return {"reply": "", "pending": pend_out, "expression": "thinking", "tools": results}
+                    pend_out.append({"id": cid, "name": it["name"], "name_ar": tools.tool_name_ar(it["name"]),
+                                     "short": tools.tool_short(it["name"]), "preview": it["preview"]})
+                return self._with_activity({"reply": "", "pending": pend_out, "expression": "thinking", "tools": results})
             if quick_results:
                 parts = []
                 for item, approved, result in quick_results:
@@ -348,10 +388,10 @@ class Engine:
                 reply = "\n".join(parts)
                 self.history.append({"role": "assistant", "text": reply})
                 self._save()
-                return {"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": results}
+                return self._with_activity({"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": results})
             out = self._step()
             out["tools"] = results + (out.get("tools") or [])
-            return out
+            return self._with_activity(out)
 
     def queue_tool(self, name, args):
         """زر سريع: يضيف أمرًا معلّقًا للموافقة بدون استدعاء الموديل."""
@@ -360,12 +400,18 @@ class Engine:
                 return {"locked": True, "error": "التطبيق مقفل. اكتب كلمة المرور أولًا."}
             if name not in tools.TOOL_NAMES:
                 return {"error": "أداة غير معروفة"}
+            self.activity = []
             cid = "call_" + uuid.uuid4().hex[:10]
             item = {"id": cid, "name": name, "args": args or {}, "preview": tools.preview(name, args or {}), "quick": True}
             self.pending[cid] = item
             self.pending_order.append(cid)
             self.history.append({"role": "assistant", "text": "", "calls": [{"id": cid, "name": name, "args": args or {}}]})
-            return {"pending": [{"id": cid, "name": name, "preview": item["preview"]}], "expression": "thinking"}
+            name_ar = tools.tool_name_ar(name)
+            short = tools.tool_short(name)
+            self._act("tool", "فتح أداة: %s — %s" % (name_ar, short), name=name, name_ar=name_ar)
+            return self._with_activity({"pending": [{"id": cid, "name": name, "name_ar": name_ar,
+                                                     "short": short, "preview": item["preview"]}],
+                                        "expression": "thinking"})
 
     def stop(self):
         with self.lock:
@@ -379,7 +425,7 @@ class Engine:
             desktop.hide_wand()
             desktop.OVERLAY.clear()
             self._save()
-            return {"reply": "تم الإيقاف فورًا.", "pending": [], "expression": "happy", "tools": []}
+            return self._with_activity({"reply": "تم الإيقاف فورًا.", "pending": [], "expression": "happy", "tools": []})
 
     def new_chat(self):
         with self.lock:
@@ -394,6 +440,7 @@ class Engine:
             self.summary = ""
             self.pending = {}
             self.pending_order = []
+            self.activity = []
             self._save()
             return {"ok": True}
 

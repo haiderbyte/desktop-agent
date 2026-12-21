@@ -125,6 +125,37 @@ def main():
     st, body = req(port, "GET", "/")
     check("UI served without token", st == 200 and b"DazaiDesktop" in body)
     check("UI uses per-run token header", st == 200 and b"X-Auth-Token" in body)
+    if isinstance(body, bytes):
+        marks_ok = b"ui_extra.js" in body
+    else:
+        marks_ok = "ui_extra.js" in str(body)
+    check("UI injects extra UI layer (tools/activity/terminal)", marks_ok)
+    st, body = req(port, "GET", "/assets/ui_extra.js")
+    js_text = body if isinstance(body, str) else body.decode("utf-8", "ignore") if isinstance(body, bytes) else ""
+    check("extra UI script served with tools/activity/terminal UI",
+          st == 200 and all(x in js_text for x in ("toolsCatalog", "termPanel", "ما تم", "يفكّر")), st)
+
+    # --- كتالوج الأدوات (صفحة «الأدوات») ---
+    st, d = req(port, "GET", "/api/tools")
+    check("GET /api/tools without token -> 401", st == 401, st)
+    st, d = req(port, "GET", "/api/tools", token=tok)
+    cat = (d or {}).get("tools") if isinstance(d, dict) else None
+    from app import tools as tools_mod  # noqa: E402
+    names = [t.get("name") for t in (cat or [])]
+    check("/api/tools returns every real tool once",
+          st == 200 and isinstance(cat, list) and sorted(names) == sorted(t["name"] for t in tools_mod.TOOLS),
+          (st, names))
+    check("tools catalogue has Arabic name, badge, description and short label",
+          bool(cat) and all(t.get("name_ar") and t.get("badge") in ("قراءة فقط", "تتطلب موافقة")
+                            and t.get("description") and t.get("short") for t in cat), (cat or [])[:2])
+    check("tools metadata table covers all tools",
+          all(t["name"] in tools_mod.TOOL_META for t in tools_mod.TOOLS),
+          [t["name"] for t in tools_mod.TOOLS if t["name"] not in tools_mod.TOOL_META])
+    st, d = req(port, "GET", "/api/terminal")
+    check("GET /api/terminal without token -> 401", st == 401, st)
+    st, d = req(port, "GET", "/api/terminal", token=tok)
+    check("/api/terminal returns entries list",
+          st == 200 and isinstance(d, dict) and isinstance(d.get("entries"), list), (st, d))
     st, _ = req(port, "GET", "/assets/../config.json")
     check("asset path traversal -> 404", st == 404, st)
     st, _ = req(port, "GET", "/api/file?path=" + urllib.parse.quote("/etc/passwd"), token=tok)
@@ -175,6 +206,64 @@ def main():
     check("compaction keeps last 6 starting with user",
           compacted2 and len(eng2.history) == 6 and eng2.history[0].get("role") == "user",
           (compacted2, len(eng2.history)))
+
+    # --- المحرّك: تحية بلا أدوات، ومتابعة للموديل بعد نتيجة الأداة ---
+    from app import providers
+    from app.engine import Engine as EngineClass
+    saved_generate = providers.generate
+    saved_cfg = config.load_config()
+    try:
+        cfg_test = config.load_config()
+        cfg_test["provider"] = "ollama"
+        cfg_test["model"] = "smoke-model"
+        config.save_config(cfg_test)
+
+        def fake_greeting(*args, **kwargs):
+            raise AssertionError("greeting must not call the model")
+
+        providers.generate = fake_greeting
+        e_greet = EngineClass(MemoryStore(), lambda ev: None)
+        r_greet = e_greet.chat("مرحبا")
+        check("greeting never calls model or tools",
+              isinstance(r_greet, dict) and r_greet.get("reply")
+              and not r_greet.get("pending") and not r_greet.get("tools"), r_greet)
+
+        calls = []
+        seen_history = []
+        seq = [
+            {"text": "", "calls": [{"id": "smoke_call_1", "name": "list_dir", "args": {"path": TMP_CFG}}]},
+            {"text": "تم فحص المجلد.", "calls": []},
+        ]
+
+        def fake_chat(provider, model, messages, tools=None, system="", **kw):
+            calls.append(1)
+            seen_history.append(list(messages))
+            return seq.pop(0)
+
+        providers.generate = fake_chat
+        e = EngineClass(MemoryStore(), lambda ev: None)
+        r1 = e.chat("افحص المجلد")
+        check("tool call is queued for approval",
+              isinstance(r1, dict) and len(r1.get("pending") or []) == 1, r1)
+        check("activity shows thinking and tool steps",
+              any("يفكّر" in (a.get("text") or "") for a in (r1.get("activity") or []))
+              and any("فتح أداة" in (a.get("text") or "") for a in (r1.get("activity") or [])),
+              r1.get("activity"))
+        cid = r1["pending"][0]["id"]
+        r2 = e.resolve({cid: True})
+        check("engine continues to model after tool result",
+              isinstance(r2, dict) and r2.get("reply") == "تم فحص المجلد."
+              and not r2.get("pending") and len(calls) == 2, r2)
+        check("tool result was sent back to the model",
+              bool(seen_history) and any(m.get("role") == "tool" and m.get("name") == "list_dir"
+                                         for m in seen_history[-1]), seen_history[-1] if seen_history else None)
+        check("activity includes run and result steps",
+              any("ينفّذ" in (a.get("text") or "") for a in (r2.get("activity") or []))
+              and any("النتيجة" in (a.get("text") or "") for a in (r2.get("activity") or [])),
+              r2.get("activity"))
+    finally:
+        providers.generate = saved_generate
+        config.save_config(saved_cfg)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

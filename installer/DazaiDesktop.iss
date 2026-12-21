@@ -1,6 +1,6 @@
-; سكربت Inno Setup لتثبيت DazaiDesktop 3.0
+; سكربت Inno Setup لتثبيت DazaiDesktop 3.1
 #define MyAppName "DazaiDesktop"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "haiderbyte"
 #define MyAppExeName "DazaiDesktop.exe"
 

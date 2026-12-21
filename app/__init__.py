@@ -1,2 +1,2 @@
 # -*- coding: utf-8 -*-
-"""حزمة تطبيق DazaiDesktop 3.0."""
+"""حزمة تطبيق DazaiDesktop 3.1."""

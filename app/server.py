@@ -22,7 +22,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -146,6 +146,7 @@ class AppContext:
         self.memory = MemoryStore()
         self.lock = threading.Lock()
         self.events = []
+        self.terminal = []
         self.event_id = 0
         self.engine = Engine(self.memory, self.emit)
         self.telegram = TelegramBot(self.engine, self.emit)
@@ -158,12 +159,19 @@ class AppContext:
             self.event_id += 1
             item = dict(ev)
             item["id"] = self.event_id
+            if item.get("type") == "terminal":
+                self.terminal.append(item)
+                self.terminal = self.terminal[-400:]
             self.events.append(item)
-            self.events = self.events[-200:]
+            self.events = self.events[-400:]
 
     def events_since(self, since):
         with self.lock:
             return [e for e in self.events if e.get("id", 0) > since]
+
+    def terminal_log(self):
+        with self.lock:
+            return list(self.terminal)
 
     def start_background(self, http_port):
         def monitor_loop():
@@ -329,6 +337,11 @@ class Handler(BaseHTTPRequestHandler):
                     page = f.read().decode("utf-8", "replace")
                 if "<head>" in page:
                     page = page.replace("<head>", "<head>\n" + UI_BOOT_SCRIPT, 1)
+                extra_tag = '<script src="/assets/ui_extra.js"></script>'
+                if "</body>" in page:
+                    page = page.replace("</body>", extra_tag + "\n</body>", 1)
+                else:
+                    page = page + "\n" + extra_tag
                 return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             except Exception:
                 return self._send(500, "الواجهة غير موجودة", "text/plain; charset=utf-8")
@@ -338,7 +351,8 @@ class Handler(BaseHTTPRequestHandler):
             if os.path.exists(fp) and os.path.isfile(fp):
                 ext = os.path.splitext(name)[1].lower()
                 ctype = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-                         ".ico": "image/x-icon"}.get(ext, "application/octet-stream")
+                         ".ico": "image/x-icon", ".js": "application/javascript; charset=utf-8",
+                         ".css": "text/css; charset=utf-8"}.get(ext, "application/octet-stream")
                 with open(fp, "rb") as f:
                     return self._send(200, f.read(), ctype)
             return self._send(404, "", "text/plain")
@@ -361,6 +375,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"events": [], "locked": True})
             return self._json({"events": APP.events_since(since), "locked": False,
                                "browser_active": BROWSER.active(), "now": APP.event_id})
+        if path == "/api/tools":
+            if not self._guard():
+                return
+            return self._json({"tools": tools.tool_catalog()})
+        if path == "/api/terminal":
+            if not self._guard():
+                return
+            return self._json({"entries": APP.terminal_log()})
         if path == "/api/memory":
             if not self._guard():
                 return

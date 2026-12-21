@@ -6,11 +6,13 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
+import uuid
 
 from app import desktop, monitor, pdf_tools
 from app import browser as browser_mod
-from app.config import USER_HOME
+from app.config import USER_HOME, load_config
 
 S = {"type": "string"}
 N = {"type": "number"}
@@ -140,7 +142,187 @@ TOOLS = [
         "description": "النماذج المحلية: status حالة Ollama وLM Studio، advice نصيحة للجهاز، download تنزيل نموذج (choice: light أو strong).",
         "parameters": _schema({"action": S, "choice": S}, ["action"]),
     },
+    {
+        "name": "run_macro",
+        "description": "تنفيذ قالب أمر محفوظ (ماكرو) بالاسم.",
+        "parameters": _schema({"name": S}, ["name"]),
+    },
 ]
+
+# جدول البيانات الوصفية الوحيد لكل أداة: الاسم العربي، الشارة، والوصف القصير.
+# صفحة «الأدوات» تُبنى من هذا الجدول + TOOLS عبر tool_catalog() حتى لا تختلف عن الأدوات الحقيقية.
+TOOL_META = {
+    "run_command": {
+        "name": "تنفيذ أوامر PowerShell",
+        "badge": "تتطلب موافقة",
+        "description": "يفتح نوافذ الطرفية PowerShell وينفّذ أوامر على جهازك بعد موافقتك.",
+        "short": "أوامر PowerShell على جهازك",
+    },
+    "list_dir": {
+        "name": "عرض محتويات مجلد",
+        "badge": "قراءة فقط",
+        "description": "يعرض أسماء الملفات والمجلدات داخل مجلد تحدده.",
+        "short": "عرض محتويات مجلد",
+    },
+    "read_file": {
+        "name": "قراءة ملف",
+        "badge": "قراءة فقط",
+        "description": "يقرأ ملفًا نصيًا أو يستخرج النص من ملف PDF.",
+        "short": "قراءة ملف أو PDF",
+    },
+    "write_file": {
+        "name": "كتابة ملف",
+        "badge": "تتطلب موافقة",
+        "description": "يكتب أو ينشئ ملفًا نصيًا في المسار الذي تحدده بعد موافقتك.",
+        "short": "كتابة أو إنشاء ملف",
+    },
+    "search_files": {
+        "name": "البحث في الملفات",
+        "badge": "قراءة فقط",
+        "description": "يبحث في ملفاتك بالاسم أو بالمعنى باستخدام كلمات مفتاحية.",
+        "short": "بحث في ملفاتك",
+    },
+    "move_mouse": {
+        "name": "تحريك المؤشر",
+        "badge": "تتطلب موافقة",
+        "description": "يتحكم بالفأرة: يحرّك المؤشر الخاص إلى مكان على الشاشة ويضغط هناك بعد موافقتك.",
+        "short": "تحريك الفأرة",
+    },
+    "mouse_click": {
+        "name": "الضغط بالفأرة",
+        "badge": "تتطلب موافقة",
+        "description": "يتحكم بالفأرة: يضغط بزر الفأرة في المكان الحالي بعد موافقتك.",
+        "short": "ضغطة فأرة",
+    },
+    "type_text": {
+        "name": "كتابة نص",
+        "badge": "تتطلب موافقة",
+        "description": "يكتب نصًا في أي مكان (عربي وإنجليزي) بعد موافقتك.",
+        "short": "كتابة نص في الحقل النشط",
+    },
+    "press_key": {
+        "name": "ضغط زر من الكيبورد",
+        "badge": "تتطلب موافقة",
+        "description": "يضغط زرًا أو اختصارًا من الكيبورد مثل Enter أو Ctrl+C بعد موافقتك.",
+        "short": "ضغط زر أو اختصار",
+    },
+    "screenshot": {
+        "name": "تصوير الشاشة",
+        "badge": "قراءة فقط",
+        "description": "يصوّر الشاشة ويحفظ اللقطة عندك.",
+        "short": "لقطة شاشة",
+    },
+    "read_screen": {
+        "name": "قراءة الشاشة",
+        "badge": "قراءة فقط",
+        "description": "يقرأ المحتوى الظاهر على الشاشة ويشرح الأخطاء بنموذج يرى الصور.",
+        "short": "قراءة المحتوى الظاهر وشرح الخطأ",
+    },
+    "draw_overlay": {
+        "name": "الرسم فوق الشاشة",
+        "badge": "تتطلب موافقة",
+        "description": "يرسم دوائر وأسهمًا وملاحظات فوق الشاشة لتعليمك مكان زر بعد موافقتك.",
+        "short": "تعليم مكان على الشاشة",
+    },
+    "open_url": {
+        "name": "فتح رابط",
+        "badge": "تتطلب موافقة",
+        "description": "يفتح روابط في المتصفح الافتراضي بعد موافقتك.",
+        "short": "فتح رابط في المتصفح",
+    },
+    "open_app": {
+        "name": "فتح برنامج",
+        "badge": "تتطلب موافقة",
+        "description": "يفتح برنامجًا مثبتًا على جهازك بالاسم بعد موافقتك.",
+        "short": "فتح برنامج مثبت",
+    },
+    "clipboard": {
+        "name": "الحافظة",
+        "badge": "تتطلب موافقة",
+        "description": "يقرأ نص الحافظة أو يكتب فيها نصًا بعد موافقتك.",
+        "short": "قراءة أو كتابة الحافظة",
+    },
+    "pdf": {
+        "name": "أدوات PDF",
+        "badge": "تتطلب موافقة",
+        "description": "يطبع صفحات PDF ويقسّمها ويدمجها ويستخرج نصها بعد موافقتك.",
+        "short": "تقسيم ودمج واستخراج PDF",
+    },
+    "organize_downloads": {
+        "name": "ترتيب التنزيلات",
+        "badge": "تتطلب موافقة",
+        "description": "يرتّب مجلد التنزيلات في مجلدات حسب نوع الملف بعد موافقتك.",
+        "short": "ترتيب مجلد التنزيلات",
+    },
+    "session_summary": {
+        "name": "ملخص الجلسة",
+        "badge": "قراءة فقط",
+        "description": "يجمع الملفات التي تغيّرت خلال آخر فترة لتلخيص الجلسة.",
+        "short": "ملفات تغيّرت مؤخرًا",
+    },
+    "system_status": {
+        "name": "حالة الجهاز",
+        "badge": "قراءة فقط",
+        "description": "يعطيك وضع الجهاز (المعالج والذاكرة والقرص والبطارية).",
+        "short": "المعالج والذاكرة والقرص",
+    },
+    "browser": {
+        "name": "المتصفح الخاص",
+        "badge": "تتطلب موافقة",
+        "description": "يتحكم في المتصفح الخاص المعزول: يفتح صفحة ويقرؤها ويضغط ويكتب ويصوّرها بعد موافقتك.",
+        "short": "المتصفح المعزول",
+    },
+    "remember_fact": {
+        "name": "حفظ في الذاكرة",
+        "badge": "تتطلب موافقة",
+        "description": "يحفظ حقيقة عنك في الذاكرة المشفّرة ويتذكرها لاحقًا.",
+        "short": "حفظ في الذاكرة",
+    },
+    "search_memory": {
+        "name": "البحث في الذاكرة",
+        "badge": "قراءة فقط",
+        "description": "يبحث في الذاكرة عمّا تعلّمه عنك.",
+        "short": "بحث في الذاكرة",
+    },
+    "local_model": {
+        "name": "النماذج المحلية",
+        "badge": "تتطلب موافقة",
+        "description": "يشغّل النماذج المحلية: حالة Ollama وLM Studio، نصيحة لجهازك، وتنزيل نموذج بعد موافقتك.",
+        "short": "Ollama وLM Studio",
+    },
+    "run_macro": {
+        "name": "تنفيذ ماكرو",
+        "badge": "تتطلب موافقة",
+        "description": "ينفّذ قالب أمر محفوظ (ماكرو) بالاسم ويطبّق نصه على طلبك.",
+        "short": "قالب أمر محفوظ",
+    },
+}
+
+
+def tool_name_ar(name):
+    meta = TOOL_META.get(name) or {}
+    return meta.get("name") or name
+
+
+def tool_short(name):
+    meta = TOOL_META.get(name) or {}
+    return meta.get("short") or meta.get("description") or name
+
+
+def tool_catalog():
+    """قائمة كل الأدوات الحقيقية مع بياناتها العربية — مصدرها TOOLS وTOOL_META فقط."""
+    out = []
+    for t in TOOLS:
+        name = t["name"]
+        meta = TOOL_META.get(name) or {}
+        out.append({
+            "name": name,
+            "name_ar": meta.get("name") or name,
+            "badge": meta.get("badge") or "تتطلب موافقة",
+            "description": meta.get("description") or t.get("description") or "",
+            "short": meta.get("short") or meta.get("name") or name,
+        })
+    return out
 
 TOOL_NAMES = {t["name"] for t in TOOLS}
 
@@ -198,22 +380,87 @@ def preview(name, a):
         return "البحث في الذاكرة عن: " + str(a.get("query", ""))
     if name == "local_model":
         return "النماذج المحلية: " + str(a.get("action", "")) + ((" " + str(a.get("choice", ""))) if a.get("choice") else "")
+    if name == "run_macro":
+        return "تنفيذ قالب أمر: " + str(a.get("name", ""))
     return name + " " + json.dumps(a, ensure_ascii=False)[:200]
 
 
-def _run_ps(command, cwd=None, timeout=120):
+def _term_emit(emit, payload):
+    if not emit:
+        return
     try:
-        p = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", command],
-            cwd=cwd or None, capture_output=True, text=True, timeout=timeout)
-        out = (p.stdout or "") + (("\n" + p.stderr) if p.stderr else "")
-        return (out.strip() or "(بدون ناتج)")[:6000]
-    except subprocess.TimeoutExpired:
-        return "انتهى الوقت (%d ثانية) بدون ما يخلص الأمر." % timeout
+        emit(payload)
+    except Exception:
+        pass
+
+
+def _run_ps(command, cwd=None, timeout=120, emit=None):
+    cmd_text = str(command or "")
+    tid = uuid.uuid4().hex[:10]
+    _term_emit(emit, {"type": "terminal", "phase": "start", "tid": tid,
+                      "command": cmd_text, "cwd": cwd or ""})
+    out_lines = []
+
+    def fail(message):
+        _term_emit(emit, {"type": "terminal", "phase": "done", "tid": tid,
+                          "command": cmd_text, "cwd": cwd or "", "output": message,
+                          "exit": None})
+        return message
+
+    try:
+        proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-Command", cmd_text],
+            cwd=cwd or None, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, errors="replace", bufsize=1)
     except FileNotFoundError:
-        return "ما لقيت PowerShell على الجهاز."
+        return fail("ما لقيت PowerShell على الجهاز.")
     except Exception as e:
-        return "ما قدرت أنفّذ الأمر: " + str(e)
+        return fail("ما قدرت أنفّذ الأمر: " + str(e))
+
+    def reader(stream):
+        try:
+            for line in iter(stream.readline, ""):
+                if not line:
+                    break
+                text = line.rstrip("\r\n")
+                out_lines.append(text)
+                _term_emit(emit, {"type": "terminal", "phase": "line", "tid": tid, "text": text})
+        except Exception:
+            pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    t_out = threading.Thread(target=reader, args=(proc.stdout,), daemon=True)
+    t_err = threading.Thread(target=reader, args=(proc.stderr,), daemon=True)
+    t_out.start()
+    t_err.start()
+    exit_code = None
+    timed_out = False
+    try:
+        exit_code = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    t_out.join(timeout=2)
+    t_err.join(timeout=2)
+    if timed_out:
+        msg = "انتهى الوقت (%d ثانية) بدون ما يخلص الأمر." % timeout
+        _term_emit(emit, {"type": "terminal", "phase": "done", "tid": tid,
+                          "command": cmd_text, "cwd": cwd or "", "output": msg,
+                          "exit": None})
+        return msg
+    text = "\n".join(out_lines).strip()
+    out = (text or "(بدون ناتج)")[:6000]
+    _term_emit(emit, {"type": "terminal", "phase": "done", "tid": tid,
+                      "command": cmd_text, "cwd": cwd or "", "output": out,
+                      "exit": exit_code})
+    return out
 
 
 def _clipboard(action, text=""):
@@ -357,7 +604,7 @@ def execute(name, a, ctx=None):
     a = a or {}
     try:
         if name == "run_command":
-            return _run_ps(str(a.get("command", "")), a.get("cwd"))
+            return _run_ps(str(a.get("command", "")), a.get("cwd"), emit=ctx.get("emit"))
         if name == "list_dir":
             path = a.get("path") or USER_HOME
             try:
@@ -490,6 +737,13 @@ def execute(name, a, ctx=None):
                 local_models.download_async(choice, lambda msg: emit({"type": "local_progress", "text": msg}))
                 return "ابدأت تنزيل النموذج المحلي (%s). بيوصلك التقدّم في الواجهة." % choice
             return "إجراء غير معروف للنماذج المحلية."
+        if name == "run_macro":
+            macro_name = str(a.get("name") or "").strip()
+            cfg = load_config()
+            for m in cfg.get("macros") or []:
+                if isinstance(m, dict) and str(m.get("name") or "").strip() == macro_name:
+                    return "قالب الأمر «%s»: %s" % (macro_name, m.get("prompt") or "")
+            return "ما لقيت قالب أمر باسم: " + macro_name
         return "أداة غير معروفة: " + name
     except Exception as e:
         return "تعذّر تنفيذ الأمر: " + str(e)
