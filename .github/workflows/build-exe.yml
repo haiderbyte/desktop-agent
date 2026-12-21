@@ -10,14 +10,42 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install PyInstaller and Pillow
-        run: pip install pyinstaller pillow
+
+      - name: Install dependencies
+        run: pip install pyinstaller pillow pypdf
+
       - name: Build EXE
-        run: pyinstaller --onefile --noconsole --name DazaiDesktop --add-data "ui.html;." agent.py
-      - uses: actions/upload-artifact@v4
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name DazaiDesktop
+          --icon assets/icon.ico
+          --add-data "ui.html;."
+          --add-data "assets;assets"
+          --hidden-import pypdf
+          agent.py
+
+      - name: Build installer
+        shell: powershell
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "installer\DazaiDesktop.iss"
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
         with:
           name: DazaiDesktop-exe
           path: dist/DazaiDesktop.exe
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: DazaiDesktop-Setup
+          path: dist/DazaiDesktop-Setup.exe
