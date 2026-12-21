@@ -71,7 +71,7 @@ PROVIDERS = {
 
 SKIP_MODEL_PARTS = (
     "tts", "text-to-speech", "embed", "embedding", "whisper", "moderation",
-    "dall-e", "imagen", "veo", "lyria", "audio", "speech", "transcribe",
+    "dall-e", "imagen", "image", "veo", "lyria", "audio", "speech", "transcribe",
     "realtime", "voice", "aqa", "learnlm",
 )
 
@@ -186,7 +186,7 @@ def list_models(provider, key=None, base=None):
             })
         out.sort(key=lambda x: x["id"], reverse=True)
     elif p["kind"] == "anthropic":
-        d = request_json(base + "/models", headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+        d = request_json(base + "/models?limit=100", headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
                          timeout=40, provider_name=name)
         for m in d.get("data", []) or []:
             mid = m.get("id", "")
@@ -324,7 +324,7 @@ def _call_gemini(provider_name, base, key, model, messages, system, tools, timeo
         if "functionCall" in x:
             fc = x["functionCall"] or {}
             calls.append({"id": _new_id(), "name": fc.get("name", ""), "args": fc.get("args") or {}})
-        elif x.get("text"):
+        elif x.get("text") and not x.get("thought"):
             texts.append(x["text"])
     return {"text": "".join(texts).strip(), "calls": calls}
 
