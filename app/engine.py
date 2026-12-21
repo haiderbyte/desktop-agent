@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 
-from app import desktop, pdf_tools, providers, tools
+from app import connectors, desktop, pdf_tools, providers, tools
 from app import memory as memory_mod
 from app.config import load_config
 
@@ -20,6 +20,10 @@ SYSTEM_PROMPT = (
     "- اشرح باختصار وش راح تسوي قبل الأداة، وتنبّه قبل الأوامر الخطيرة.\n"
     "- إذا حصل خطأ اشرحه ببساطة واقترح حل. لا تعرض رموز HTTP.\n"
     "- الذاكرة: استخدم remember_fact لحفظ الحقائق المهمة عن المستخدم، وsearch_memory عند الحاجة.\n"
+    "- الربط: التطبيقات الخارجية (Gmail، Google Calendar، GitHub، Drive، Notion، Slack، Linear، Todoist، Telegram، سيرفر MCP) تُربط من قسم «الربط». "
+    "إذا احتاج طلب المستخدم تطبيقًا غير مربوط أو قال «اربط مع Gmail» فلا تقل «ما أعرف أربط»؛ استخدم أداة suggest_connect "
+    "لتظهر له بطاقة ربط داخل المحادثة فيها خانة المفتاح وزر «اربط». بعد الربط تظهر أدوات التطبيق مثل gmail_list_messages وتُستدعى بعد موافقة المستخدم.\n"
+    "- الرسم: استخدم draw_art لرسمة بالفأرة داخل الرسام (subject: dog/cat/rabbit/lion/house/flower/star/tree/car/face أو polylines حرة من 0 إلى 1)، وبعدها يمكنك قراءة الشاشة بـ read_screen للتأكد.\n"
 )
 
 GREETING_WORDS = {
@@ -247,10 +251,16 @@ class Engine:
         if err:
             self._act("error", "تعذّر إكمال الطلب: " + err)
             return self._with_activity({"reply": err, "pending": [], "expression": "sad", "tools": []})
+        extra_tools = []
+        try:
+            extra_tools = connectors.tools_specs(cfg)
+        except Exception:
+            extra_tools = []
+        all_tools = list(tools.TOOLS) + extra_tools
         try:
             res = providers.generate(
                 cfg.get("provider"), cfg.get("model"), self.history,
-                tools=tools.TOOLS, system=self._system_text(),
+                tools=all_tools, system=self._system_text(),
                 key=providers.get_key(cfg, cfg.get("provider")),
                 base=providers.get_base(cfg, "custom") if cfg.get("provider") == "custom" else None,
             )
@@ -276,17 +286,19 @@ class Engine:
             cid = c.get("id") or ("call_" + uuid.uuid4().hex[:10])
             name = c.get("name") or ""
             args = c.get("args") or {}
-            if name not in tools.TOOL_NAMES:
+            if name not in tools.TOOL_NAMES and not connectors.has_tool(cfg, name):
                 continue
             clean_calls.append({"id": cid, "name": name, "args": args})
-            item = {"id": cid, "name": name, "args": args, "preview": tools.preview(name, args), "quick": False}
+            item = {"id": cid, "name": name, "args": args, "preview": tools.preview(name, args),
+                    "desc": tools.tool_desc(name), "destructive": tools.is_destructive(name), "quick": False}
             self.pending[cid] = item
             self.pending_order.append(cid)
             name_ar = tools.tool_name_ar(name)
             short = tools.tool_short(name)
             self._act("tool", "فتح أداة: %s — %s" % (name_ar, short), name=name, name_ar=name_ar)
             pending_out.append({"id": cid, "name": name, "name_ar": name_ar, "short": short,
-                                "preview": item["preview"]})
+                                "preview": item["preview"], "desc": item.get("desc") or "",
+                                "destructive": bool(item.get("destructive"))})
         if not clean_calls:
             reply = text or "ما قدرت أحدد أداة مناسبة لهذا الطلب."
             self.history.append({"role": "assistant", "text": reply})
@@ -341,11 +353,12 @@ class Engine:
                 approved = bool(decisions.get(cid))
                 name_ar = tools.tool_name_ar(item["name"])
                 if approved:
-                    run_label = "ينفّذ PowerShell…" if item["name"] == "run_command" else ("ينفّذ %s…" % name_ar)
+                    run_label = "ينفّذ PowerShell…" if item["name"] == "run_command" else (
+                        "يرسم بالفأرة…" if item["name"] == "draw_art" else ("ينفّذ %s…" % name_ar))
                     self._act("run", run_label, name=item["name"], name_ar=name_ar)
                     ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
                            "allow_mouse": bool(load_config().get("allow_mouse", True))}
-                    mouse_tool = item["name"] in ("move_mouse", "mouse_click")
+                    mouse_tool = item["name"] in ("move_mouse", "mouse_click", "draw_art")
                     if mouse_tool:
                         desktop.STATE.begin_task(
                             lambda reason, self=self: self.emit({"type": "notice", "text": reason}))
@@ -375,7 +388,9 @@ class Engine:
                 for cid in remaining:
                     it = self.pending[cid]
                     pend_out.append({"id": cid, "name": it["name"], "name_ar": tools.tool_name_ar(it["name"]),
-                                     "short": tools.tool_short(it["name"]), "preview": it["preview"]})
+                                     "short": tools.tool_short(it["name"]), "preview": it["preview"],
+                                     "desc": it.get("desc") or tools.tool_desc(it["name"]),
+                                     "destructive": bool(it.get("destructive"))})
                 return self._with_activity({"reply": "", "pending": pend_out, "expression": "thinking", "tools": results})
             if quick_results:
                 parts = []
@@ -398,11 +413,12 @@ class Engine:
         with self.lock:
             if self._locked():
                 return {"locked": True, "error": "التطبيق مقفل. اكتب كلمة المرور أولًا."}
-            if name not in tools.TOOL_NAMES:
+            if name not in tools.TOOL_NAMES and not connectors.has_tool(load_config(), name):
                 return {"error": "أداة غير معروفة"}
             self.activity = []
             cid = "call_" + uuid.uuid4().hex[:10]
-            item = {"id": cid, "name": name, "args": args or {}, "preview": tools.preview(name, args or {}), "quick": True}
+            item = {"id": cid, "name": name, "args": args or {}, "preview": tools.preview(name, args or {}),
+                    "desc": tools.tool_desc(name), "destructive": tools.is_destructive(name), "quick": True}
             self.pending[cid] = item
             self.pending_order.append(cid)
             self.history.append({"role": "assistant", "text": "", "calls": [{"id": cid, "name": name, "args": args or {}}]})
@@ -410,7 +426,9 @@ class Engine:
             short = tools.tool_short(name)
             self._act("tool", "فتح أداة: %s — %s" % (name_ar, short), name=name, name_ar=name_ar)
             return self._with_activity({"pending": [{"id": cid, "name": name, "name_ar": name_ar,
-                                                     "short": short, "preview": item["preview"]}],
+                                                     "short": short, "preview": item["preview"],
+                                                     "desc": item.get("desc") or "",
+                                                     "destructive": bool(item.get("destructive"))}],
                                         "expression": "thinking"})
 
     def stop(self):

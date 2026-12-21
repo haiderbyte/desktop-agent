@@ -265,6 +265,107 @@ def main():
         providers.generate = saved_generate
         config.save_config(saved_cfg)
 
+
+    # --- الربط: الكتالوج، التخزين المشفّر، بوابة الموافقة، طبقة الواجهة ---
+    st, body = req(port, "GET", "/assets/ui_v33.js")
+    v33_text = body if isinstance(body, str) else body.decode("utf-8", "ignore") if isinstance(body, bytes) else ""
+    check("UI v3.3 layer served (connectors/approval/connect card/dock)",
+          st == 200 and all(x in v33_text for x in ("connList", "cxCard", "cxConnect", "aiDockBtn", "المفاتيح تُخزَّن مشفّرة"))
+          and "بوت تيليجرام (داخل التطبيق)" not in v33_text, st)
+    st, d = req(port, "GET", "/api/connectors")
+    check("GET /api/connectors without token -> 401", st == 401, st)
+    st, d = req(port, "GET", "/api/connectors", token=tok)
+    conns = (d or {}).get("connectors") if isinstance(d, dict) else None
+    want_ids = {"gmail", "google_calendar", "github", "drive", "notion", "slack", "linear", "todoist", "telegram", "mcp"}
+    have_ids = {c.get("id") for c in (conns or [])}
+    check("connectors catalogue lists every connectable app", st == 200 and want_ids <= have_ids, sorted(have_ids))
+    check("connectors have icon mark, Arabic description and fields",
+          bool(conns) and all(c.get("name") and c.get("letter") and c.get("color") and c.get("description")
+                              and isinstance(c.get("fields"), list) for c in conns), (conns or [])[:1])
+    mcp_entry = next((c for c in (conns or []) if c.get("id") == "mcp"), {})
+    check("MCP connector exposes a URL field",
+          any(f.get("key") == "url" for f in (mcp_entry.get("fields") or [])), mcp_entry)
+
+    from app import connectors as connectors_mod  # noqa: E402
+    gmail_token = "ya29-smoke-token-xyz"
+    st, d = req(port, "POST", "/api/connectors", {"action": "save", "id": "gmail", "values": {"token": gmail_token}}, token=tok)
+    check("save connector token via /api/connectors", st == 200 and d.get("ok") is True, (st, d))
+    try:
+        with open(config.CFG_FILE, encoding="utf-8") as f:
+            cfg_text2 = f.read()
+    except Exception:
+        cfg_text2 = ""
+    check("connector token stays out of config.json", gmail_token not in cfg_text2, cfg_text2[:200])
+    check("connector token loads from encrypted store",
+          (config.load_config().get("connectors") or {}).get("gmail", {}).get("token") == gmail_token)
+    st, d = req(port, "GET", "/api/connectors", token=tok)
+    gm = next((c for c in ((d or {}).get("connectors") or []) if c.get("id") == "gmail"), {})
+    check("gmail shows connected and API never returns the raw token",
+          gm.get("connected") is True and gmail_token not in json.dumps(d, ensure_ascii=False), gm)
+    cfg_conn = config.load_config()
+    ext_names = [t.get("name") for t in connectors_mod.tools_specs(cfg_conn)]
+    check("connected connector exposes tools to the engine",
+          "gmail_list_messages" in ext_names and "gmail_send_email" in ext_names, ext_names)
+    check("connector tools carry Arabic names and approval previews",
+          bool(connectors_mod.meta("gmail_list_messages").get("name"))
+          and "بريد" in connectors_mod.preview("gmail_list_messages", {"query": "invoice"})
+          and connectors_mod.is_destructive("gmail_send_email") is True)
+    saved_cfg2 = config.load_config()
+    saved_gen2 = providers.generate
+    try:
+        cfg_c = config.load_config()
+        cfg_c["provider"] = "ollama"
+        cfg_c["model"] = "smoke-model"
+        config.save_config(cfg_c)
+        seq2 = [{"text": "", "calls": [{"id": "conn_call_1", "name": "gmail_list_messages", "args": {"max_results": 3}}]},
+                {"text": "تم.", "calls": []}]
+        providers.generate = lambda *a2, **k2: seq2.pop(0)
+        e_conn = EngineClass(MemoryStore(), lambda ev: None)
+        rc = e_conn.chat("افحص بريدي")
+        check("connector tool call goes through the approval gate",
+              isinstance(rc, dict) and len(rc.get("pending") or []) == 1
+              and rc["pending"][0]["name"] == "gmail_list_messages"
+              and rc["pending"][0].get("name_ar"), rc)
+    finally:
+        providers.generate = saved_gen2
+        config.save_config(saved_cfg2)
+    st, d = req(port, "POST", "/api/connectors", {"action": "disconnect", "id": "gmail"}, token=tok)
+    check("disconnect connector clears its secret",
+          st == 200 and not ((config.load_config().get("connectors") or {}).get("gmail") or {}).get("token"), (st, d))
+
+    # --- اقترح ربط: بطاقة الربط داخل المحادثة بدون تنفيذ ---
+    check("suggest_connect tool is registered with Arabic meta",
+          any(t["name"] == "suggest_connect" for t in tools_mod.TOOLS)
+          and tools_mod.TOOL_META.get("suggest_connect", {}).get("name") == "اقترح ربط",
+          tools_mod.TOOL_META.get("suggest_connect"))
+    evs = []
+    out = tools_mod.execute("suggest_connect", {"connector": "gmail", "reason": "عشان ألخص بريدك"}, {"emit": evs.append})
+    card_ev = next((e for e in evs if e.get("type") == "connect_suggest"), None)
+    check("suggest_connect emits a connect card for gmail (no external call)",
+          bool(card_ev) and card_ev.get("connector") == "gmail" and card_ev.get("name") == "Gmail"
+          and card_ev.get("description") and isinstance(card_ev.get("fields"), list)
+          and any(f.get("key") == "token" for f in card_ev.get("fields") or []), (out, card_ev))
+    check("suggest_connect resolves Arabic app names",
+          tools_mod._resolve_connector_id("اربط مع Gmail") == "gmail"
+          and tools_mod._resolve_connector_id("تقويم") == "google_calendar",
+          (tools_mod._resolve_connector_id("اربط مع Gmail"), tools_mod._resolve_connector_id("تقويم")))
+
+    # --- الرسم بالفأرة («ارسم») ---
+    from app import drawing as drawing_mod  # noqa: E402
+    check("drawing shapes cover the ten subjects",
+          all(k in drawing_mod.SHAPES and drawing_mod.SHAPES[k] for k in
+              ("dog", "cat", "rabbit", "lion", "house", "flower", "star", "tree", "car", "face")),
+          sorted(drawing_mod.SHAPES))
+    check("drawing preview says sirsim fil rassam and tool name is rasm",
+          "سيرسم" in tools_mod.preview("draw_art", {"subject": "cat"})
+          and "الرسام" in tools_mod.preview("draw_art", {"subject": "cat"})
+          and tools_mod.TOOL_META.get("draw_art", {}).get("name") == "ارسم",
+          tools_mod.preview("draw_art", {"subject": "cat"}))
+    pts = drawing_mod.to_pixels([[0.1, 0.1], [0.9, 0.9]], 0, 0, 100)
+    check("drawing paths are smoothed into mouse steps", len(pts) > 10, len(pts))
+    check("read_screen tool remains wired for checking the drawing",
+          any(t["name"] == "read_screen" for t in tools_mod.TOOLS))
+
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402
     try:

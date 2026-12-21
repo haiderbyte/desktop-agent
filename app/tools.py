@@ -147,6 +147,20 @@ TOOLS = [
         "description": "تنفيذ قالب أمر محفوظ (ماكرو) بالاسم.",
         "parameters": _schema({"name": S}, ["name"]),
     },
+    {
+        "name": "draw_art",
+        "description": "يرسم بالفأرة داخل الرسام (Paint) أو أي نافذة رسم: موضوع جاهز (dog كلب، cat قطة، rabbit أرنب، lion أسد، house بيت، flower زهرة، star نجمة، tree شجرة، car سيارة، face وجه) أو polylines حرة بإحداثيات من 0 إلى 1. يحتاج موافقة المستخدم.",
+        "parameters": _schema({
+            "subject": S,
+            "polylines": {"type": "array", "items": {"type": "array", "items": {"type": "array", "items": N}}},
+            "x": N, "y": N, "size": N, "verify": B,
+        }),
+    },
+    {
+        "name": "suggest_connect",
+        "description": "يعرض بطاقة ربط تطبيق خارجي داخل المحادثة (Gmail، Google Calendar، GitHub، Drive، Notion، Slack، Linear، Todoist، Telegram، سيرفر MCP) فيها خانة المفتاح وزر «اربط». استخدمها إذا احتاج المستخدم تطبيقًا غير مربوط أو طلب ربطه، بدل قول «ما أعرف أربط».",
+        "parameters": _schema({"connector": S, "reason": S}, ["connector"]),
+    },
 ]
 
 # جدول البيانات الوصفية الوحيد لكل أداة: الاسم العربي، الشارة، والوصف القصير.
@@ -296,17 +310,76 @@ TOOL_META = {
         "description": "ينفّذ قالب أمر محفوظ (ماكرو) بالاسم ويطبّق نصه على طلبك.",
         "short": "قالب أمر محفوظ",
     },
+    "draw_art": {
+        "name": "ارسم",
+        "badge": "تتطلب موافقة",
+        "description": "يرسم رسمة بسيطة بالفأرة داخل الرسام (كلب، قطة، أرنب، أسد، بيت، زهرة، نجمة، شجرة، سيارة، وجه) أو خطوطًا حرة، ثم يقرأ الشاشة ليتأكد.",
+        "short": "رسم بالفأرة في الرسام",
+    },
+    "suggest_connect": {
+        "name": "اقترح ربط",
+        "badge": "قراءة فقط",
+        "description": "يعرض داخل المحادثة بطاقة ربط لتطبيق خارجي فيها خانة المفتاح وزر «اربط»، بدون أي تنفيذ بدون موافقتك.",
+        "short": "بطاقة ربط تطبيق في المحادثة",
+    },
+}
+
+
+DESTRUCTIVE_TOOLS = {
+    "run_command", "write_file", "organize_downloads", "draw_overlay", "draw_art",
+    "move_mouse", "mouse_click", "type_text", "press_key", "open_url", "open_app",
+    "browser", "clipboard", "pdf", "local_model", "run_macro", "remember_fact",
 }
 
 
 def tool_name_ar(name):
     meta = TOOL_META.get(name) or {}
-    return meta.get("name") or name
+    if meta.get("name"):
+        return meta["name"]
+    try:
+        from app import connectors
+        m = connectors.meta(name)
+        if m.get("name"):
+            return m["name"]
+    except Exception:
+        pass
+    return name
 
 
 def tool_short(name):
     meta = TOOL_META.get(name) or {}
-    return meta.get("short") or meta.get("description") or name
+    if meta.get("short") or meta.get("description"):
+        return meta.get("short") or meta.get("description")
+    try:
+        from app import connectors
+        m = connectors.meta(name)
+        if m.get("short"):
+            return m["short"]
+    except Exception:
+        pass
+    return name
+
+
+def tool_desc(name):
+    meta = TOOL_META.get(name) or {}
+    if meta.get("description"):
+        return meta["description"]
+    try:
+        from app import connectors
+        m = connectors.meta(name)
+        return m.get("description") or ""
+    except Exception:
+        return ""
+
+
+def is_destructive(name):
+    if name in DESTRUCTIVE_TOOLS:
+        return True
+    try:
+        from app import connectors
+        return connectors.is_destructive(name)
+    except Exception:
+        return False
 
 
 def tool_catalog():
@@ -382,6 +455,18 @@ def preview(name, a):
         return "النماذج المحلية: " + str(a.get("action", "")) + ((" " + str(a.get("choice", ""))) if a.get("choice") else "")
     if name == "run_macro":
         return "تنفيذ قالب أمر: " + str(a.get("name", ""))
+    if name == "draw_art":
+        from app import drawing
+        return drawing.preview(a)
+    if name == "suggest_connect":
+        cid = _resolve_connector_id(a.get("connector") or a.get("app") or "")
+        return "عرض بطاقة ربط تطبيق في المحادثة" + ((": " + cid) if cid else "")
+    try:
+        from app import connectors
+        if connectors.is_tool(name):
+            return connectors.preview(name, a)
+    except Exception:
+        pass
     return name + " " + json.dumps(a, ensure_ascii=False)[:200]
 
 
@@ -597,6 +682,33 @@ def _session_summary(minutes=60):
         return "ما تغير ملف بعشرات الدقائق الأخيرة في سطح المكتب والمستندات والتنزيلات."
     return "ملفات تغيرت آخر %d دقيقة:\n" % minutes + "\n".join(p for _, p in found[:40])
 
+CONNECT_ALIASES = {
+    "gmail": "gmail", "mail": "gmail", "email": "gmail", "بريد": "gmail", "ايميل": "gmail",
+    "إيميل": "gmail", "بريدك": "gmail",
+    "google_calendar": "google_calendar", "calendar": "google_calendar", "تقويم": "google_calendar",
+    "كالندر": "google_calendar",
+    "github": "github", "جيت هب": "github", "جيتهاب": "github",
+    "drive": "drive", "درايف": "drive", "جوجل درايف": "drive",
+    "notion": "notion", "نوشن": "notion", "نوتيون": "notion",
+    "slack": "slack", "سلاك": "slack",
+    "linear": "linear", "لينير": "linear",
+    "todoist": "todoist", "تودويست": "todoist", "تودو": "todoist",
+    "telegram": "telegram", "تيليجرام": "telegram", "تلجرام": "telegram",
+    "mcp": "mcp", "سيرفر": "mcp", "mcp server": "mcp",
+}
+
+
+def _resolve_connector_id(value):
+    v = str(value or "").strip().lower()
+    if not v:
+        return ""
+    if v in CONNECT_ALIASES:
+        return CONNECT_ALIASES[v]
+    for key, cid in CONNECT_ALIASES.items():
+        if key in v:
+            return cid
+    return ""
+
 
 def execute(name, a, ctx=None):
     """تنفيذ أداة بعد الموافقة. ctx يحمل memory_store وengine اختياريين."""
@@ -744,6 +856,34 @@ def execute(name, a, ctx=None):
                 if isinstance(m, dict) and str(m.get("name") or "").strip() == macro_name:
                     return "قالب الأمر «%s»: %s" % (macro_name, m.get("prompt") or "")
             return "ما لقيت قالب أمر باسم: " + macro_name
+        if name == "draw_art":
+            from app import drawing
+            return drawing.run(a, ctx)
+        if name == "suggest_connect":
+            from app import connectors
+            raw = a.get("connector") or a.get("app") or ""
+            cid = _resolve_connector_id(raw)
+            cfg_live = load_config()
+            cat = connectors.catalog(cfg_live)
+            entry = next((c for c in cat if c.get("id") == cid), None)
+            if not entry:
+                avail = "، ".join("%s (%s)" % (c["name"], c["id"]) for c in cat)
+                return "تطبيق غير معروف. المتاح: " + avail
+            if entry.get("connected"):
+                return "%s مربوط أصلًا، وأدواته متاحة." % entry["name"]
+            emit = ctx.get("emit")
+            if emit:
+                emit({"type": "connect_suggest", "connector": cid, "name": entry["name"],
+                      "letter": entry["letter"], "color": entry["color"],
+                      "description": entry["description"], "fields": entry.get("fields") or [],
+                      "tools": entry.get("tools") or [], "reason": str(a.get("reason") or "")[:200]})
+            return "عرضت بطاقة ربط %s في المحادثة." % entry["name"]
+        try:
+            from app import connectors
+            if connectors.is_tool(name):
+                return connectors.execute(name, a, ctx)
+        except Exception:
+            pass
         return "أداة غير معروفة: " + name
     except Exception as e:
         return "تعذّر تنفيذ الأمر: " + str(e)

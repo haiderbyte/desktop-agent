@@ -509,5 +509,114 @@
     aboutEl.textContent = aboutEl.textContent.replace('3.1', '3.3').replace('3.0', '3.3');
   }
 
+
+  // ----------------------------------------- زر الذكاء: قائمة الربط الفعلية
+  function openConnectorCard(cid){
+    try { window.switchTab('connectors'); } catch(e) {}
+    setTimeout(function(){
+      var card = document.querySelector('.connCard[data-cid="' + cid + '"]');
+      if (!card) return;
+      card.scrollIntoView({behavior: 'smooth', block: 'center'});
+      card.classList.add('flash');
+      setTimeout(function(){ card.classList.remove('flash'); }, 1200);
+      var inp = card.querySelector('input[data-key]');
+      if (inp) inp.focus();
+    }, 320);
+  }
+  window.openConnectorCard = openConnectorCard;
+
+  (function(){
+    var persona = document.querySelector('.persona');
+    if (!persona || document.getElementById('aiDockBtn')) return;
+    var aiStyle = document.createElement('style');
+    aiStyle.textContent = [
+      '.aiDockWrap{text-align:center;margin-top:9px}',
+      '.aiDockBtn{display:inline-flex;align-items:center;gap:6px;padding:5px 13px;border-radius:99px;font-size:11.5px;font-weight:600;background:var(--panel);border:1px solid var(--line);color:var(--muted);cursor:pointer}',
+      '.aiDockBtn:hover{border-color:var(--accent);color:var(--ink)}',
+      '.aiDockBtn .aiSpark{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(90,215,166,.15);display:inline-block}',
+      '.aiDockPanel{position:fixed;z-index:80;top:118px;right:266px;width:min(370px,calc(100vw - 290px));max-height:72vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px;box-shadow:0 14px 40px rgba(0,0,0,.45)}',
+      '.aiDockHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}',
+      '.aiDockHead b{font-size:13.5px;color:var(--ink)}',
+      '.aiDockRow{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 11px;margin-bottom:8px}',
+      '.aiDockRow.on{border-color:var(--accent)}',
+      '.aiDockRow .rHead{display:flex;align-items:center;gap:8px}',
+      '.aiDockRow .rDot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}',
+      '.aiDockRow.on .rDot{background:var(--accent)}',
+      '.aiDockRow .rName{font-weight:700;font-size:12.5px;color:var(--ink);flex:1}',
+      '.aiDockRow .rState{font-size:10.5px;border-radius:99px;padding:2px 8px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}',
+      '.aiDockRow.on .rState{border-color:var(--accent);color:var(--accent)}',
+      '.aiDockRow .rWhy{font-size:11.5px;color:var(--muted);line-height:1.6;margin-top:5px}',
+      '.aiDockRow .rAct{margin-top:7px}'
+    ].join(String.fromCharCode(10));
+    document.head.appendChild(aiStyle);
+
+    var wrap = ce('div', 'aiDockWrap');
+    var aiBtn = ce('button', 'aiDockBtn');
+    aiBtn.id = 'aiDockBtn';
+    aiBtn.innerHTML = '<span class="aiSpark"></span><span>الذكاء · الربط</span>';
+    wrap.appendChild(aiBtn);
+    persona.appendChild(wrap);
+
+    var panel = null;
+    function closePanel(){
+      if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+      panel = null;
+    }
+
+    function addRow(title, connected, why, cid, isSettings){
+      var row = ce('div', 'aiDockRow' + (connected ? ' on' : ''));
+      var head = ce('div', 'rHead');
+      head.appendChild(ce('span', 'rDot'));
+      head.appendChild(ce('span', 'rName', title));
+      head.appendChild(ce('span', 'rState', connected ? 'مربوط' : 'غير مربوط'));
+      row.appendChild(head);
+      row.appendChild(ce('div', 'rWhy', why));
+      var actWrap = ce('div', 'rAct');
+      var b = ce('button', 'small' + (connected ? '' : ' pri'), connected ? 'اديرها' : 'اربط');
+      b.onclick = function(){
+        closePanel();
+        if (isSettings) {
+          try { window.switchTab('settings'); } catch(e) {}
+          var tg = document.getElementById('tgToken');
+          if (tg) { tg.scrollIntoView({behavior: 'smooth', block: 'center'}); tg.focus(); }
+        } else {
+          openConnectorCard(cid);
+        }
+      };
+      actWrap.appendChild(b);
+      row.appendChild(actWrap);
+      return row;
+    }
+
+    async function buildDock(){
+      try {
+        var r = await fetch('/api/connectors');
+        var d = await r.json();
+        if (d && Array.isArray(d.connectors)) S.connectors = d.connectors;
+      } catch(e) {}
+      if (panel) { closePanel(); return; }
+      panel = ce('div', 'aiDockPanel');
+      var head = ce('div', 'aiDockHead');
+      head.appendChild(ce('b', '', 'التطبيقات المربوطة'));
+      var close = ce('button', 'small', 'إغلاق');
+      close.onclick = closePanel;
+      head.appendChild(close);
+      panel.appendChild(head);
+      var connected = (S.connectors || []).filter(function(c){ return !!c.connected; });
+      if (!connected.length) {
+        panel.appendChild(ce('div', 'rWhy', 'ما فيه تطبيقات مربوطة بعد.'));
+      }
+      connected.forEach(function(c){
+        panel.appendChild(addRow(c.name, true, c.description || '', c.id, false));
+      });
+      document.body.appendChild(panel);
+    }
+
+    aiBtn.onclick = function(e){ e.stopPropagation(); buildDock(); };
+    document.addEventListener('click', function(e){
+      if (panel && !panel.contains(e.target) && e.target !== aiBtn && !aiBtn.contains(e.target)) closePanel();
+    });
+  })();
+
   renderConnectors();
 })();

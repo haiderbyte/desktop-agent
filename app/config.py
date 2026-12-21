@@ -44,6 +44,7 @@ DEFAULT_CONFIG = {
     "monitor": True,
     "clipboard_watch": True,
     "macros": [],
+    "connectors": {},
 }
 
 _SAVE_LOCK = threading.RLock()
@@ -194,11 +195,17 @@ def load_config():
             token = legacy_token
         tg["token"] = token
         cfg["telegram"] = tg
-        if legacy_keys or legacy_token:
+        conns = sec.get("connectors") if isinstance(sec.get("connectors"), dict) else {}
+        legacy_conns = data.get("connectors") if isinstance(data.get("connectors"), dict) else {}
+        if not conns and legacy_conns:
+            conns = legacy_conns
+        cfg["connectors"] = conns
+        if legacy_keys or legacy_token or legacy_conns:
             # ترحيل: نقل الأسرار من config.json النصي إلى الملف المشفّر
-            _save_secrets({"keys": keys, "telegram_token": token})
+            _save_secrets({"keys": keys, "telegram_token": token, "connectors": conns})
             clean = copy.deepcopy(cfg)
             clean.pop("keys", None)
+            clean.pop("connectors", None)
             if isinstance(clean.get("telegram"), dict):
                 clean["telegram"]["token"] = ""
             _write_config(clean)
@@ -213,9 +220,11 @@ def save_config(cfg):
             if val is not None:
                 keys[str(pid)] = str(val)
         tg_token = str((cfg.get("telegram") or {}).get("token") or "")
-        _save_secrets({"keys": keys, "telegram_token": tg_token})
+        conns = cfg.get("connectors") if isinstance(cfg.get("connectors"), dict) else {}
+        _save_secrets({"keys": keys, "telegram_token": tg_token, "connectors": conns})
         clean = copy.deepcopy(cfg)
         clean.pop("keys", None)
+        clean.pop("connectors", None)
         if isinstance(clean.get("telegram"), dict):
             clean["telegram"]["token"] = ""
         _write_config(clean)

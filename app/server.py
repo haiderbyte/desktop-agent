@@ -11,7 +11,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from app import local_models, monitor, providers, tools
+from app import connectors, local_models, monitor, providers, tools
 from app import desktop
 from app import memory as memory_mod
 from app.browser import BROWSER
@@ -22,7 +22,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.1.0"
+VERSION = "3.3.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -338,6 +338,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "<head>" in page:
                     page = page.replace("<head>", "<head>\n" + UI_BOOT_SCRIPT, 1)
                 extra_tag = '<script src="/assets/ui_extra.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v33.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
@@ -379,6 +380,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._guard():
                 return
             return self._json({"tools": tools.tool_catalog()})
+        if path == "/api/connectors":
+            if not self._guard():
+                return
+            return self._json({"connectors": connectors.catalog(load_config())})
         if path == "/api/terminal":
             if not self._guard():
                 return
@@ -450,6 +455,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._local(body)
         if path == "/api/telegram":
             return self._telegram(body)
+        if path == "/api/connectors":
+            return self._connectors(body)
         if path == "/api/reveal":
             desktop.reveal_in_explorer(body.get("path") or "")
             return self._json({"ok": True})
@@ -614,6 +621,28 @@ class Handler(BaseHTTPRequestHandler):
             ok, err = APP.telegram.send("تجربة من DazaiDesktop: البوت يشتغل.")
             return self._json({"ok": ok, "error": err})
         return self._json({"error": "إجراء غير معروف"})
+
+    def _connectors(self, body):
+        action = (body.get("action") or "").strip().lower()
+        cid = str(body.get("id") or "").strip()
+        cfg = load_config()
+        if action == "save":
+            values = body.get("values") if isinstance(body.get("values"), dict) else {}
+            res = connectors.save(cfg, cid, values)
+            if res.get("error"):
+                return self._json({"error": res["error"]}, 400)
+            return self._json({"ok": True, "connectors": connectors.catalog(load_config()),
+                               "connector": res.get("connector")})
+        if action == "test":
+            values = body.get("values") if isinstance(body.get("values"), dict) else None
+            res = connectors.test(cfg, cid, values)
+            return self._json({"ok": bool(res.get("ok")), "message": res.get("message") or "",
+                               "error": res.get("error") or "",
+                               "connectors": connectors.catalog(load_config())})
+        if action == "disconnect":
+            connectors.disconnect(cfg, cid)
+            return self._json({"ok": True, "connectors": connectors.catalog(load_config())})
+        return self._json({"error": "إجراء غير معروف"}, 400)
 
 
 def serve():
