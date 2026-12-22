@@ -142,10 +142,10 @@ jobs:
       - name: Commit and push
         run: |
           find . -name __pycache__ -type d -prune -exec rm -rf {} +
+          git checkout HEAD -- .github/workflows/build-exe.yml
           git config user.name "pally"
           git config user.email "pally@users.noreply.github.com"
           git rm -r tools36
-          git rm .github/workflows/apply-36.yml
           git add -A
           git commit -m "v3.6.0: wake word + live states + tray/float + winget/close/day brief + downloads monitor"
           git push origin HEAD:main
