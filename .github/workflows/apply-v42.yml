@@ -18,8 +18,12 @@ jobs:
         run: |
           python3 - <<'PY'
           import base64, lzma, os, re
-          with open('.github/v42_part1.b85', encoding='ascii') as f:
-              raw = base64.b85decode(f.read().strip())
+          parts = []
+          for i in (1, 2):
+              p = '.github/v42_part%d.b85' % i
+              with open(p, encoding='ascii') as f:
+                  parts.append(f.read().strip())
+          raw = base64.b85decode(''.join(parts))
           ptext = lzma.decompress(raw).decode('utf-8')
           lines = ptext.splitlines()
           i = 0
@@ -87,8 +91,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git rm -f .github/workflows/apply-v42.yml .github/v42_part1.b85
+          git rm -f .github/workflows/apply-v42.yml .github/v42_part1.b85 .github/v42_part2.b85
           find . -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
           git add -A
-          git commit -m "Release 4.2.0: Cloudflare Worker /chat contract with response shapes + model fallback, circular character mask with mint ring"
+          git commit -m "Release 4.2.0: Worker /chat contract + model fallback, circular character with mint ring, Gemini 400 retry, PowerShell fixes, tool failure card"
           git push origin HEAD:main
