@@ -1,0 +1,85 @@
+name: Apply v3.9 float patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    env:
+      PAYLOAD_B85: '{Wp48S^xk9=GL@E0stWa8~^|S5YJf5;7|V&MO^?fng~bpiVtN{^|xDRvnq|mvu~j*rl3csjfE9raotlG?f5#?bugCRTZU)Cm*q{N=zA<r4aj^bOe9SR9a)ikHaypf0SvWdClgI)HAu$V5<5rp?$>`}h|>3aj(J3wF~dTM1;<e)c5h>PL&>YED3&{syDU60`wQHSDutecWssgoS0Ans&I!Vxluhht;;SWz-3PBcW^=$VkEp;?;H+~>=JVWDfaCF8k3*=dmIs&BLNpNhD~DMFm;060JuUegB@wtu=DVdg0xarZKx3i%X01Vq6y81>Z8*ZfR^y_wB^C))#UKu;fC#YfXA%iQ18=;A!p~u!cArUTE|hV{)>kBdNU!AjziQtGVUyrOyZqV{vd6?=rqmk_>t<ytM)fet5b(a_O4q7si}c1tC50nU7>arjQn#B=nB~J^wVSl8U}b)cONjC8?s{`n0Et4&JAtqIe&30`b$_Htlb<h+^xZ8*>>Q%3kMPUZr=<wgZ3$CnirSjMV*D(l(L5_}ZZPL<K-9$ADzYjxU41Q`u1xKvC@tEhX-pHU0bD(1ti38!-JF4uup4oJitE(hd_xlfm!%l7l^bIVQ|w)gMuE?|Hluc&M)|8Je)!;-z0VqieU}WB=le!d+cIs-SD_IRI4nbR>5auRgzeiz;cYVc2<@lacZ`X{hDSTLT)fGHTvhL0eHc<oJWuW;W%KDXQSV_6YVWwyV0lDvF&kD!Ez@(xp$k~trrPJ>(n-;&#p2yl^xLDT*PF^sEBYNmEWFsg8Y`Jh5K&8)02b{C0!_b*-ruAJ5qd=2(btiajZ@+dL@KoDEN})*)rTNMNn&7gx-llSag2nX;1h}^x{XuvDXx~LphPJLe!|IHh;(j#I+Syd9}2K6PIKU3uPJk~fYwv(@;N_|gZ+oQ#`3(s)S9)~f~1#;UtgF)D!ea{s*bi-PuNJ)tUFqb#?T50^Dx~%wR_hzr}XH2nbtnU*GV#~I-@Nx_d3tV%{Tr9IiNj}ObuBAGAw23P8b(q9N^v)!zZ2eEZ1zJh~(s^EH?c!gSa2cGLDsH6<;V2`Rwa@=G8#%d3a|!IJ%H{cU1I}9!OmKPIG%tiQ~`FJE8j29m&#tr03@D+IR8FPSzM|^m11D`4*^G8m67a6P$tDSUIMo)}*XJl3W2CcYMbv1fYR`P(*h&*RZg1L(Se6qw@1BWv->M-c2^Xl<I*IxCG6O!$?`vg-~xEpZ&G~{6Yc})YnWVc)Wqafc)M_Nr5#VjIw(HG)D2YGP7-DyfaVt@pa;@7g*=^`>O{wQ4Plgq0b)Zgea*!&inDiPCVMH_dQ40LR7VRy&=`YB<<<MEw=frShKwtY{WH?vgJip$?TEh$(8{Rob(xwgwHZ*V&`%y`m~!LO<A}}GKRA2+hjY=sAPAK!t2`_xm1_ASjMjEFQ!KbZ}*C0Eree&(n5Rt`3KDLT(zDC&sXiS)<XH7OQ?~58Kdg+p`c~rkx}8Lu&<MXOR8_)G!I0smN6xe#D_%;p@p_k$_mS<E{PFtf6d0>QkRs-4PRFRSF?!PhSHxOgZVteXkjK_Z>dk^zg$CH`3N0eDw2(kDu-7If3Ki2Ek`ld8Ipky(^mKx#?#jPPf=iJ@djn|uLqBM*KIA1<v?NNp*=SIGUGk(dA&|?AZ0|~Rfn&C(`NEiS_en^GX!7UWg+8ZAP4d;HUt2sF2oYD@P#yoflv$lz9QFi7}vHaiaGQMOY_UQ&6*Ck@QoRmJ)F1>MJRbOm2NCD-S|_X8B0vOgSNneM_+|44O+*wFgFnq8Jqq>FV~PY9_?^tgf{D}hM#So`zYSbdvPC1sQzO*r<FL#5i{Yyf`gPa$OtSfmK}v!UaFJE&;ET%<DV!!_NzGldK@jhx{TGquDtWR82^h<uJ+Rll1HqDQ_s(JLtCG<KWeZRrgymPcdazi4w^UhRp>qO$#>6Y8~j_F&M~-Tu4t)Cl27a@N@pK*{lX!Jx%$QV#Ob{rX4?m*zc?-$%F&i&!tKc;!=nFRK5}e-><4k64>@vQ^}?+WH(JphO*7(t`A>iN0W9K)K@{X$`b*IC3fu<;o{2R?axKCXi1wsOmBpcJJ24<iw;Kkq*2x+)-h}KSw1wGeu52T!IO*rDh?s@e05}-<C^e^p+!Z|$STzQQnajU9yutofAm_37u58XKxc@G~tt;X(Enay?0%)fJ2>Bog>h?J@>0k0|n(qj}(|4|zBId<t?_2wYTI@X&)FnJk!|e?Xk)!+ft%s7x?4+!>_f1fDOXAbNg{z4b0ETG(@a)|yd9fJj9~c+Kt7<;{IPd<Tq=jKcG{(S05K1n{Ij&D#PkQ82nnI_|NpH0Z6*Qq0iO|GygV*9)UNNK4+ISz#1TrV9X1+AgoJ|pVq5r*9pA&%9ETGDpPU=6DqDf$TC^_!usi+*cQv5Q@`n*X%HmF|Bof9rg{_)U9e|y!08p~&y>sco^xO&QU-WBynZ{>I0wb(95qTOJvflXL9boL0B;;zOnc2LovrnVmH4A|4Az`6lsv>bcc=qnNz)&j`lBD0|ceJCh?6wA@Xly!KZTeFsppnnX4RWcdcKzewYvHXzd?_W+O^*`@^byy6_6vA7A*>1jzwv4H0G?UiZuln~oa4V4VT#EgNq+$L90;)`$mS8M~j%Jx6xd|F8ap_FeiO&uFWxmXc#q#bh!!dxFZVU;uL2I{&J_|M86}xe@JArv}tQNf=eZrKWotU6Q*>Z35r<70WlnX;l{Dl3|+OiC1C`aU2A>%#9oGXh+Sk$qT2WpzM1}0pP(<YGIbgDy!Q~ptJK1Og9ZWEFkl)^qU0D~BfhMUEq_pu}rA}b@**DP)(U0|Biw#I*Hxtg(zy%dI{7$$i)Ym58-E1Hz>DaY}kUB4f&Djm;~5@_e>yT4iJnnt-+K&-I=2jv3w`IGmVH$xWQqk)7{VT&d`r#l1gG=ln!Z93~SIaknIu9xQD@EPY(D9b4a!hdKXUu33--8}yP)!C`b<v#O@nnTx(5zw{j8hL^CE_4WlrB~t1m*v}2Fu@zvA}{j`cwYneXSYPF<r#~!RSHRx99=LlsZZDwVZ4*9mIYMya8k;bbdiTehR78)Fu^ILf+I7?`C8;XPFNZ89hc~>ZE>9>wmzh5qy$F%*7VH-#t+W4^RzcfWLy<V!I8_|8Yrg96J_MId^Cy+|7iWnM(GzH$+FzZIKwwe>jDhqv{ucNnxj-HMs?a~K~G7#NY&y#hd7b&%tMhj-S^<60!K^g2wG)DC;Fu;(lRz`mnUE#$F5YgF)P`dy^;oY84cP?daWWR4w|2)MHW~#1CA}$K3&5)pvyMN#~H&4_%w_7Ht`(6S_z1V4sEfIX|z*@Z&wF6%LTi&ewHU*ofD)g4y#oyA}`O#!UI8VEAX)9PUh?wY|;YI66wo8N}>86LYBS=i!wp|Idy}u^R<#wrQiBIHo~);np~2_GGNV`CGVYNtvU~GI1*;`u52UE<LmwF!<b2m^CQhb1X#p2qu<DA(AysXg!z+s2}n738PvZ8bu`zCxnVeAbj`MLppaZ5RAf+G+%+NUFq&O~+y}+oeJf&d4PYcOPC>csIi-9MM1*JRg=i$<|F$s<sOltcaY)<i8#~0G*458{N`TF5><Io5p{sI5D7A+Xv7=EGK~AWpgV*D<k{*Pif~1NADDFQ008WS3X{t7Snd?wqfLJu(yq(7ThsF*T99we8=n#87;mT|^P?@J2>U`L4fRQAnP4~d8^&yL1WDlo|PH`eR^@8V6sw?Q&=e>$&>=&|;n3osadkMU}@KQ{3xX5K=ojj77V;=R0zoQvxZ75RvkSxC3pg`@p_EZ8);A}YGRlxHoDTK3&HLe_Y{>&fc1`Y+@x9pX}gcri*Dxt)B4YRZvBbW4E@%9hN5S_GFrtixgIc#$za-`Dc2zbS4#V|%8Bc^<!CIK|04d3xGJ|M^lk1YOYdhiZT$~;(MO(=QwSZ;#z`9SqUye37<4;oy0dY{IJJ)~SoPL<)d`Ko(mIRUE-EK=qfq=~~C`-C=ssY~`ZvSm6WketP6A9EJ!q9npVsHBc*i&F5xmnX)9O$yJo!TyKfnDP`N*^mxq4jCDAg+T>*N3ktHUSlL2WC`$*(t@q8kk5&Jk4Rql_<L@8X}vTQBogU&CDrK>CF~P$#Mg0S%gTGXA{#X*4*FbyUu3dvMlS0>u7_A3qDGyL2ROsUx`p<YGB<w4jWuYAHXGdyiyZZGTT-^O<yzdc58ZL^Vv(LQ=SXV>Aax%QM=>zPXTsed>e!sbcHp++wD21!E}26Va?Y3dFy^TDOS%HyUGqc+@0fmVyBiN1j}GZC#k0#o<J90&E573;7Be*Aj%Bj!!fum0Z^Frp8LFG7S@~|S`t=Wf>~Fz|0Yiq9@!~&y@L03X_{0W(bBbdmD1CgqPA1NG1;CRUFy#EesbDiS-Fu*OH#R>)^jPK8I0uO#AFmZ7Qtzj@z8a;o;MHt9Ek4D*EJ7RXJbc2QB<GsMo#P3js%5LNnikB1<&X@+OANeS+xI6<(A)lUOViYm&Xs?hraX9Rl@^}$>#_7@^yu-~HA;3<zpq!1=?I0EZTd{GgI*%-2bS{ji9!9`G$7^GAAuUERrR`f9E1(#cREf~`@5iS*w$$WX%)_|HLd>p%ADCCb%@*K$w$WS<Ln{Fh)G=zl2AW~F|p{3m4pWW{Wk7b{xT!1Avb*XmgnmoiM6eb?vYXrF`e)z?it7y)-T_jWy%zfWKO6(`}jXcaL8Z*HBD2-!1%XCaWBx`Rs0Wc7KG;Pbd$1NN8M|{Onve@uvO#o@30QmQESi~Pyoppv&?Y=!oIC@?v~x>dC&*=D)4#^Pzrb{pWJPL^C0n>PWwPof}&x@lKz@x<EX?QLC`2Wu#i7m)41^1bicQHM1N^)Dd8b=XfbRIhF0oXpyjzUYzH?mbDr1*;B94W*XzFGT2!6w=gjLI{h)|XoPlJh8cAmKnUyUIy%iZBI+Ta#Tp#%b!E;#5YIPm$Ghn+89|`S3Vh&BKuhZ=0)zD>>YTFWb3ckSJWp!o(k@e)cQj%f0o!@l<B-6GiFOX*}uEQMBegqQPF3xHjo>?1mvu4?OX&hr&NDJAXSjg42Hai1>C-HY#aOWY2as-;#(%ex?pz-n|SfpHrfegf2B_0Ypz3{R}_p9LMoQY~2n9|_IrqlTzFM5{C-2QsX2sj4SfJ(@3@alPjk-UmQBp<!f@NMLCWC*h>n~6E4DiW9p)+rw~){P4<Tk8OZbbYJK2i-o_Q0f!Gw6aNHgm7Dw*U+ph$_j($Ilu<}ic9vooLi5_N~Va3{h;PkaW})yvYTZd5|Y~FWeAJq-uy4TcW;vHmb1^Xk-e03+dlj}(C$_9CeHjsm*(GARnskd415jYNi@q;O{NYR(#D`;qM3$P*oUuBtu;44KU!JR4K85&%+qZLUbMKjN3MYpQ<q#DO&><O<_g}<LLp(!grOn6ONOQ^teJrRbUuq{@ItiDde3j5*{B~>3^?W@+9PfqcVF!1q(t1yNK;1+M@?LHBVZdZuI6W?|Bi8E#EOd9wW>QTnH_j1kR*PoU*4OWnR35s`)}D6H6x?n1m$<5v{~&bVZlv)`&Kh40c0f9PTvHg|6Ex#w_&_I(NPy_K4j!`izU^H0QZ5U5w~rj7IB0W$CJrvB%7G6yB$&hi|V3teS~8m(@DgyE}6D-iBfdCAV$@d2*>USE(b>L)JJI#lIwwGE@?Lv$(6T+wWs-)<=>;7N9etS`&g&6F}lREQLq{5nQ2n+dgtdW)jO{uVEy9jbtlau|IUDDs46RVpHXODjn=cJco|Q0lb-}uqQQO}j|4Zs=#qbV&wM4<dZ@X<y3;@a$lJY@D){^NvM2A%DK|7M{|^tzM9b=4B!q}gZEQo?dbl?l@{L0h#n<od&muJvFmq}1(9%qUo)jR}VJbiv0N|@sTnh^o1V&*hY7THnsI7S6+^s0(S%^`Xw>yt<f?O+cUbXVnj`+y&@rB0$%Bb%LNsd*q1??LOGOe5d00000KJ3qB=%3<_00H47fS>^YBu_R6vBYQl0ssI200dcD'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply float hide patch
+        run: |
+          python3 - <<'PY'
+          import base64, io, os, re, tarfile
+          raw = base64.b85decode(os.environ['PAYLOAD_B85'])
+          with tarfile.open(fileobj=io.BytesIO(raw), mode='r:xz') as tf:
+              ptext = tf.extractfile('changes.patch').read().decode('utf-8')
+          lines = ptext.splitlines()
+          i = 0
+          files = {}
+          while i < len(lines):
+              m = re.match(r'^--- a/(.+)$', lines[i])
+              if m:
+                  fname = m.group(1)
+                  i += 1
+                  if not lines[i].startswith('+++ b/'):
+                      raise SystemExit('bad patch header')
+                  i += 1
+                  hunks = []
+                  while i < len(lines) and not lines[i].startswith('--- a/'):
+                      if lines[i].startswith('@@'):
+                          hm = re.match(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', lines[i])
+                          st = int(hm.group(1))
+                          i += 1
+                          hl = []
+                          while i < len(lines) and not lines[i].startswith('@@') and not lines[i].startswith('--- a/'):
+                              if lines[i].startswith('\\ No newline'):
+                                  i += 1
+                                  continue
+                              hl.append(lines[i])
+                              i += 1
+                          hunks.append((st, hl))
+                      else:
+                          i += 1
+                  files[fname] = hunks
+              else:
+                  i += 1
+          for fname, hunks in files.items():
+              cur = open(fname, encoding='utf-8').read().splitlines()
+              for st, hl in reversed(hunks):
+                  idx = st - 1
+                  op, np = [], []
+                  for l in hl:
+                      if l.startswith(' '):
+                          op.append(l[1:]); np.append(l[1:])
+                      elif l.startswith('-'):
+                          op.append(l[1:])
+                      elif l.startswith('+'):
+                          np.append(l[1:])
+                  if cur[idx:idx+len(op)] != op:
+                      raise SystemExit('hunk mismatch in ' + fname)
+                  cur[idx:idx+len(op)] = np
+              open(fname, 'w', encoding='utf-8').write('\n'.join(cur) + '\n')
+              print('patched', fname)
+          print('float auto-hide patch applied')
+          PY
+      - name: Smoke check
+        run: python3 tests/smoke_check.py
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/apply-v39f.yml
+          find . -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
+          git add -A
+          git commit -m "Release 3.9.0: floating character auto-hides while main window is in front"
+          git push origin HEAD:main
