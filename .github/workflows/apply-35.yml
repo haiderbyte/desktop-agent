@@ -1,0 +1,33 @@
+name: Apply 3.5 patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply 3.5, test and push
+        run: |
+          set -e
+          cat tmp-35/part1.b64 tmp-35/part2.b64 tmp-35/part3.b64 | base64 -d > tmp-35/cf35.diff.gz
+          python3 -c "import gzip; open('tmp-35/cf35.diff','wb').write(gzip.decompress(open('tmp-35/cf35.diff.gz','rb').read()))"
+          git apply --check tmp-35/cf35.diff
+          git apply tmp-35/cf35.diff
+          python3 tests/smoke_check.py
+          git config user.name "Osamu Dazai"
+          git config user.email "dzarix34@gmail.com"
+          git add README.md app/config.py app/connectors.py app/engine.py app/providers.py app/server.py assets/ui_v34.js installer/DazaiDesktop.iss tests/smoke_check.py ui.html
+          git commit -m "feat(3.5): مزوّد Cloudflare Workers AI المباشر وWorker خاص (رابط + مفتاح) وتفريغ الصوت Whisper"
+          git rm -rq -f tmp-35 .github/workflows/apply-35.yml || true
+          rm -rf tmp-35
+          git add -A
+          git commit -m "chore: إزالة ملفات الرقعة المؤقتة"
+          git push origin HEAD:main
