@@ -806,6 +806,18 @@
     });
   };
 
+  // v3.8: ملامح يضحك/مندهش حسب نتيجة الرد (نجاح، مزحة، مفاجأة، أول نتيجة)
+  var dd38FirstResult = false;
+  function dd38PositiveReply(text){
+    var t = String(text || '').trim();
+    if (!t) return false;
+    if (t === 'تم' || t === 'تمّ' || t === 'تمت' || t === 'تم ✓') return true;
+    return /(ههه|😂|🤣|😄|😁|😆|نكتة|مزحة|تمّ|تم بنجاح|بنجاح|خلصت|خلص |نجح|أنجز|ممتاز|رائع|مبروك|يعطيك العافية|✓)/.test(t);
+  }
+  function dd38SurprisingReply(text){
+    return /(أول مرة|لأول مرة|ما توقعت|مفاجأة|مفاجئ|عجيب|مندهش|تخيل|واو|😲|😮|😱)/.test(String(text || ''));
+  }
+
   window.applyReply = function(d){
     d = d || {};
     S.pending = d.pending || [];
@@ -815,13 +827,13 @@
       if (!S.live) startLiveActivity();
       replaceLiveActivity(act);
       window.setStatus('بانتظار موافقتك', true);
-      window.setExpression('thinking');
+      window.setExpression('surprised');
     } else {
       window.renderPending();
       endLiveActivity();
+      var anyOk = false;
       if (d.tools && d.tools.length) {
         window.addMsg('bot', d.reply || 'نتيجة الأمر:', d.tools, act);
-        var anyOk = false;
         for (var ti = 0; ti < d.tools.length; ti++) {
           if (d.tools[ti].approved !== false) { anyOk = true; break; }
         }
@@ -829,7 +841,22 @@
       }
       else if (d.reply) window.addMsg('bot', d.reply, null, act);
       window.setStatus(S.online ? 'جاهز' : 'بدون إنترنت', false);
-      if (d.expression) window.setExpression(d.expression);
+      var expr = d.expression || 'happy';
+      var hold = 0;
+      if (expr === 'happy') {
+        if (d.tools && d.tools.length && anyOk && !dd38FirstResult) {
+          dd38FirstResult = true;
+          expr = 'surprised';
+          hold = 1800;
+        } else if ((d.tools && d.tools.length && anyOk) || dd38PositiveReply(d.reply)) {
+          expr = 'laugh';
+          hold = 1800;
+        } else if (dd38SurprisingReply(d.reply)) {
+          expr = 'surprised';
+          hold = 1800;
+        }
+      }
+      window.setExpression(expr, hold);
     }
     if (d.reply && S.cfg && S.cfg.voice_reply && typeof window.speak === 'function') window.speak(d.reply);
     if (d.error && !d.reply) window.addMsg('system', d.error);

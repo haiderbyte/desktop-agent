@@ -1,7 +1,9 @@
 /* DazaiDesktop 3.7 — الشخصية الحيّة: حركة رأس خفيفة مع الكلام، تنفّس، فتح/إغلاق فم
    متزامن مع الصوت، تضييق عينين وقت الفرح، حركة «يكتب» أثناء التوليد، ونَودّة خفيفة
    لما يخلص دور المستخدم. تعمل في الصفحة الرئيسية وفي الشخصية العائمة (/float)
-   بدون تعديل ui.html. الحركات كلها transform/opacity فقط وتُحترم prefers-reduced-motion. */
+   بدون تعديل ui.html. الحركات كلها transform/opacity فقط وتُحترم prefers-reduced-motion.
+   3.8: إحداثيات فم وعينين لكل ملمح من الملامح الثلاثة الجديدة (يفكر/مندهش/يضحك)
+   وتحضير الصور مسبقًا لتبديل فوري بلا وميض. */
 (function(){
   'use strict';
 
@@ -55,11 +57,14 @@
       '#floatStage .dd37-frame>img{width:96px;height:96px;object-fit:cover;display:block}',
       '.dd37-frame[data-face="face"]{--m-x:52%;--m-y:61%;--m-w:11%;--m-h:3.7%;--e-lx:33%;--e-rx:62%;--e-y:39.5%;--e-w:8.5%}',
       '.dd37-frame[data-face="wide"]{--m-x:82%;--m-y:79.5%;--m-w:5%;--m-h:1.8%;--e-lx:79.2%;--e-rx:84%;--e-y:70.5%;--e-w:2.6%}',
+      '.dd37-frame[data-face="think"]{--m-x:49%;--m-y:58.5%;--m-w:9%;--m-h:3.2%;--e-lx:27.5%;--e-rx:56.5%;--e-y:36%;--e-w:8.5%;--e-ly:41.5%;--e-ry:32.5%}',
+      '.dd37-frame[data-face="surprised"]{--m-x:48.5%;--m-y:59.5%;--m-w:9%;--m-h:6.5%;--e-lx:28.5%;--e-rx:57.5%;--e-y:38.5%;--e-w:10%;--e-ly:42.5%;--e-ry:34.5%}',
+      '.dd37-frame[data-face="laugh"]{--m-x:48.5%;--m-y:59.5%;--m-w:19%;--m-h:10%;--e-lx:29%;--e-rx:57%;--e-y:36%;--e-w:9.5%;--e-ly:39.5%;--e-ry:32%}',
       '.dd37-mouth{position:absolute;left:var(--m-x,52%);top:var(--m-y,61%);width:var(--m-w,11%);height:var(--m-h,3.7%);margin-left:calc(var(--m-w,11%) / -2);margin-top:calc(var(--m-h,3.7%) / -2);border-radius:50%;background:#0a0f0c;box-shadow:0 0 0 .5px rgba(10,15,12,.35);opacity:0;transform:scaleY(.25) scaleX(.82);transform-origin:50% 42%;pointer-events:none;transition:opacity .12s linear}',
       '.dd37-eyes{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .12s linear}',
       '.dd37-eye{position:absolute;display:block;width:var(--e-w,8.5%);height:calc(var(--e-w,8.5%) * .5);top:var(--e-y,39.5%);border-top:2px solid #0b110e;border-radius:50% 50% 0 0 / 100% 100% 0 0;transform:translate(-50%,-50%)}',
-      '.dd37-eye-l{left:var(--e-lx,33%)}',
-      '.dd37-eye-r{left:var(--e-rx,62%)}',
+      '.dd37-eye-l{left:var(--e-lx,33%);top:var(--e-ly,var(--e-y,39.5%))}',
+      '.dd37-eye-r{left:var(--e-rx,62%);top:var(--e-ry,var(--e-y,39.5%))}',
       /* كلام: ميلان وتمايل خفيف للرأس + تنفّس بسيط (transform فقط) */
       '.dd37-frame.speaking{animation:dd37Bob 1.15s ease-in-out infinite}',
       '@keyframes dd37Bob{0%,100%{transform:translateY(0) rotate(0deg) scale(1)}25%{transform:translateY(-1.4px) rotate(-1.1deg) scale(1.012)}50%{transform:translateY(.6px) rotate(.4deg) scale(1.02)}75%{transform:translateY(-1px) rotate(1.2deg) scale(1.012)}}',
@@ -85,6 +90,9 @@
   function faceKind(img){
     var src = (img && img.getAttribute && img.getAttribute('src')) || '';
     if (src.indexOf('mascot_happy') !== -1) return 'wide';
+    if (src.indexOf('mascot_think') !== -1) return 'think';
+    if (src.indexOf('mascot_surprised') !== -1) return 'surprised';
+    if (src.indexOf('mascot_laugh') !== -1) return 'laugh';
     return 'face';
   }
   function syncFace(frame, img){
@@ -463,6 +471,17 @@
       }
     } catch(e){}
   }
+
+  // ---------------------------------------------------------------- تحميل الملامح مسبقًا (تبديل فوري بلا وميض)
+  (function preloadFaces(){
+    try {
+      ['mascot_happy.jpg', 'mascot_sad.jpg', 'mascot_cry.jpg', 'mascot_angry.jpg',
+       'mascot_think.jpg', 'mascot_surprised.jpg', 'mascot_laugh.jpg'].forEach(function(name){
+        var im = new Image();
+        im.src = '/assets/' + name;
+      });
+    } catch(e){}
+  })();
 
   // ---------------------------------------------------------------- الإقلاع
   function boot(){

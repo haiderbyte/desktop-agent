@@ -92,7 +92,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 3.7.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.7.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 3.8.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.8.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -653,7 +653,7 @@ def main():
         st, body = req(port, "GET", "/")
         ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
         check("settings UI has cloudflare account, worker url/auth and default badge",
-              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.7")), st)
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.8")), st)
     finally:
         config.save_config(saved_cfg_cf)
 
@@ -1029,16 +1029,61 @@ def main():
     check("main UI injects v3.7 layer after v3.6",
           "ui_v36.js" in main_ui37 and "ui_v37.js" in main_ui37
           and main_ui37.index("ui_v36.js") < main_ui37.index("ui_v37.js"), st)
-    check("main UI about text bumped to 3.7 and not 3.6",
-          "DazaiDesktop 3.7" in main_ui37 and "DazaiDesktop 3.6" not in main_ui37, st)
+    check("main UI about text bumped to 3.8 and not 3.7",
+          "DazaiDesktop 3.8" in main_ui37 and "DazaiDesktop 3.7" not in main_ui37, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 about override bumped to 3.7", st == 200 and "DazaiDesktop 3.7" in v34_text37, st)
+    check("v3.4 about override bumped to 3.8", st == 200 and "DazaiDesktop 3.8" in v34_text37, st)
     st, body = req(port, "GET", "/float")
     float_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v37 after ui_v36",
           st == 200 and "ui_v36.js" in float_text37 and "ui_v37.js" in float_text37
           and float_text37.index("ui_v36.js") < float_text37.index("ui_v37.js"), st)
+
+    # --- v3.8: الملامح الجديدة (يفكر/مندهش/يضحك) وإحداثيات الفم
+    for _face in ("mascot_think.jpg", "mascot_surprised.jpg", "mascot_laugh.jpg"):
+        _fp = os.path.join(server.ASSETS_DIR, _face)
+        _fsize = os.path.getsize(_fp) if os.path.isfile(_fp) else 0
+        check("v3.8 face asset exists: " + _face, os.path.isfile(_fp) and _fsize > 1000, _fsize)
+        st, _fbody = req(port, "GET", "/assets/" + _face)
+        _fbytes = _fbody if isinstance(_fbody, bytes) else (_fbody.encode("utf-8", "ignore") if isinstance(_fbody, str) else b"")
+        check("v3.8 face asset served as JPEG: " + _face,
+              st == 200 and _fbytes[:2] == b"\xff\xd8" and len(_fbytes) > 1000, (st, len(_fbytes)))
+    st, body = req(port, "GET", "/")
+    main_ui38 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("v3.8 expression map wires think/surprised/laugh images",
+          all(x in main_ui38 for x in ("thinking:'mascot_think.jpg'", "think:'mascot_think.jpg'",
+                                        "surprised:'mascot_surprised.jpg'", "laugh:'mascot_laugh.jpg'")), st)
+    check("v3.8 keeps happy/sad/cry/angry expression mapping",
+          all(x in main_ui38 for x in ("happy:'mascot_happy.jpg'", "sad:'mascot_sad.jpg'",
+                                        "cry:'mascot_cry.jpg'", "angry:'mascot_angry.jpg'")), st)
+    check("v3.8 timed expressions (laugh/surprised) return to happy",
+          "EXPR_FILES" in main_ui38 and "exprHoldT" in main_ui38
+          and "setExpression('surprised')" in main_ui38, st)
+    st, body = req(port, "GET", "/assets/ui_v36.js")
+    v36_38 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v3.8 ui_v36 maps new faces and live states (thinking/approval/error/done)",
+          st == 200 and all(x in v36_38 for x in
+                            ("mascot_think.jpg", "mascot_surprised.jpg", "mascot_laugh.jpg",
+                             "state === 'approval'", "state === 'error'", "state === 'done'",
+                             "setMascot('mascot_laugh.jpg'", "setMascot('mascot_think.jpg'")), st)
+    st, body = req(port, "GET", "/assets/ui_v37.js")
+    v37_38 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v3.8 mouth/eye overlay presets for the new faces",
+          st == 200 and all(x in v37_38 for x in
+                            ('data-face="think"', 'data-face="surprised"', 'data-face="laugh"',
+                             "src.indexOf('mascot_think')", "src.indexOf('mascot_surprised')",
+                             "src.indexOf('mascot_laugh')", "preloadFaces")), st)
+    st, body = req(port, "GET", "/assets/ui_extra.js")
+    v_extra38 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v3.8 ui_extra: surprised on approval, surprised/laugh on results",
+          st == 200 and "setExpression('surprised')" in v_extra38
+          and "dd38PositiveReply" in v_extra38 and "dd38SurprisingReply" in v_extra38
+          and "setExpression(expr, hold)" in v_extra38, st)
+    st, body = req(port, "GET", "/float")
+    float_38 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v3.8 float page preloads the three new faces",
+          st == 200 and all(x in float_38 for x in ("mascot_think.jpg", "mascot_surprised.jpg", "mascot_laugh.jpg")), st)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

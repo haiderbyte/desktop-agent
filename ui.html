@@ -347,7 +347,7 @@ canvas.game{background:var(--panel2);border:1px solid var(--line);border-radius:
       </div>
       <div class="card">
         <h3>حول</h3>
-        <p class="smallText" id="aboutText">DazaiDesktop 3.7 — مساعد سطح مكتب عربي محلي، إعداداتك تُحفظ في %APPDATA%\DazaiDesktop وتبقى بعد التحديث.</p>
+        <p class="smallText" id="aboutText">DazaiDesktop 3.8 — مساعد سطح مكتب عربي محلي، إعداداتك تُحفظ في %APPDATA%\DazaiDesktop وتبقى بعد التحديث.</p>
       </div>
     </section>
   </main>
@@ -371,12 +371,23 @@ function setTheme(t){
   document.querySelectorAll('.sw').forEach(function(b){ b.classList.toggle('on', b.dataset.theme === t); });
 }
 
-function setExpression(expr){
-  S.expr = expr || 'happy';
-  var map = {happy:'mascot_happy.jpg', sad:'mascot_sad.jpg', cry:'mascot_cry.jpg', angry:'mascot_angry.jpg', thinking:'icon_dazai.jpg'};
-  var src = map[S.expr] || map.happy;
+var EXPR_FILES = {happy:'mascot_happy.jpg', sad:'mascot_sad.jpg', cry:'mascot_cry.jpg', angry:'mascot_angry.jpg',
+                  thinking:'mascot_think.jpg', think:'mascot_think.jpg',
+                  surprised:'mascot_surprised.jpg', laugh:'mascot_laugh.jpg'};
+var exprHoldT = null;
+function setExpression(expr, holdMs){
+  expr = EXPR_FILES[expr] ? expr : 'happy';
+  S.expr = expr;
   var img = $('mascot');
-  if (img.getAttribute('src') !== '/assets/' + src) img.setAttribute('src', '/assets/' + src);
+  var want = '/assets/' + EXPR_FILES[expr];
+  if (img && img.getAttribute('src') !== want) img.setAttribute('src', want);
+  if (exprHoldT) { clearTimeout(exprHoldT); exprHoldT = null; }
+  if (holdMs > 0 && (expr === 'laugh' || expr === 'surprised')) {
+    exprHoldT = setTimeout(function(){
+      exprHoldT = null;
+      if (S.expr === expr) setExpression('happy');
+    }, holdMs);
+  }
 }
 
 function setStatus(text, busy){
@@ -544,7 +555,7 @@ function applyReply(d){
   if (S.pending.length) {
     renderPending();
     setStatus('بانتظار موافقتك', true);
-    setExpression('thinking');
+    setExpression('surprised');
   } else {
     renderPending();
     if (d.tools && d.tools.length) addMsg('bot', d.reply || 'نتيجة الأمر:', d.tools);
@@ -1218,7 +1229,7 @@ async function quickTool(name, args){
     S.pending = d.pending;
     renderPending();
     setStatus('بانتظار موافقتك', true);
-    setExpression('thinking');
+    setExpression('surprised');
   } else if (d && d.error) {
     addMsg('system', d.error);
   }

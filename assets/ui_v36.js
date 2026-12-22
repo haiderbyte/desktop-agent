@@ -20,6 +20,8 @@
     captureMode: '',
     state: 'idle',
     lastReply: '',
+    replyExpr: '',
+    replyExprAt: 0,
     speechActive: false,
     useRecorderFallback: false,
     micStream: null,
@@ -168,18 +170,31 @@
     var mr = $('mainRing');
     if (mr) mr.classList.toggle('on', !!on);
   }
-  function setMascot(src){
+  var mascotHoldT = null;
+  function setMascot(src, holdMs){
+    if (mascotHoldT) { clearTimeout(mascotHoldT); mascotHoldT = null; }
     if (IS_FLOAT) {
       var img = $('floatChar');
       if (img) {
         var want = '/assets/' + src;
         if (img.getAttribute('src') !== want) img.setAttribute('src', want);
       }
-    } else if (typeof window.setExpression === 'function') {
+      if (holdMs > 0) {
+        mascotHoldT = setTimeout(function(){
+          mascotHoldT = null;
+          var im = $('floatChar');
+          if (im && (im.getAttribute('src') || '').indexOf(src) !== -1) setMascot('mascot_happy.jpg');
+        }, holdMs);
+      }
+      return;
+    }
+    if (typeof window.setExpression === 'function') {
       var map = { 'mascot_happy.jpg': 'happy', 'mascot_sad.jpg': 'sad', 'mascot_cry.jpg': 'cry',
-                  'mascot_angry.jpg': 'angry', 'icon_dazai.jpg': 'thinking' };
+                  'mascot_angry.jpg': 'angry', 'mascot_think.jpg': 'think',
+                  'mascot_surprised.jpg': 'surprised', 'mascot_laugh.jpg': 'laugh',
+                  'icon_dazai.jpg': 'thinking' };
       var expr = map[src] || 'happy';
-      if (window.S && window.S.expr !== expr) window.setExpression(expr);
+      if ((window.S && window.S.expr !== expr) || holdMs > 0) window.setExpression(expr, holdMs || 0);
     }
   }
   function fillBubble(el, state, text){
@@ -200,13 +215,32 @@
       el.textContent = text || (state === 'done' ? 'خلصت ✓' : (state === 'listening' ? 'أسمعك…' : 'جاهز'));
     }
   }
+  function replyFaceRecent(){
+    return !!(LS.replyExpr && (Date.now() - (LS.replyExprAt || 0) < 4000));
+  }
+  function keepEngineFace(){
+    if (!replyFaceRecent()) return false;
+    var cur = (window.S && window.S.expr) || '';
+    return cur === 'sad' || cur === 'cry' || cur === 'angry' || cur === 'surprised';
+  }
   function setVisual(state, text){
     LS.state = state || 'idle';
     var ring = (state === 'listening' || state === 'followup');
     setRing(ring);
-    if (state === 'thinking' || state === 'tool') setMascot('icon_dazai.jpg');
-    else if (state === 'error') setMascot('mascot_sad.jpg');
-    else setMascot('mascot_happy.jpg');
+    if (state === 'thinking' || state === 'tool' || state === 'writing') {
+      LS.replyExpr = '';
+      setMascot('mascot_think.jpg');
+    } else if (state === 'approval') {
+      LS.replyExpr = '';
+      setMascot('mascot_surprised.jpg');
+    } else if (state === 'error') {
+      if (!keepEngineFace()) setMascot('mascot_surprised.jpg', 1600);
+    } else if (state === 'done') {
+      if (!keepEngineFace()) setMascot('mascot_laugh.jpg', 1800);
+    } else {
+      LS.replyExpr = '';
+      setMascot('mascot_happy.jpg');
+    }
     bubbleEls().forEach(function(el){
       var label = text;
       if (state === 'thinking' && !label) label = 'أفكر…';
@@ -231,12 +265,18 @@
     if (!IS_FLOAT) {
       try {
         if (window.setExpression) {
-          window.setExpression(state === 'error' ? 'sad' : (state === 'thinking' ? 'thinking' : 'happy'));
+          if (state === 'error') window.setExpression('surprised', 1600);
+          else if (state === 'approval') window.setExpression('surprised');
+          else if (state === 'thinking' || state === 'writing' || state === 'tool') window.setExpression('think');
+          else if (state === 'done') window.setExpression('laugh', 1800);
+          else window.setExpression('happy');
         }
       } catch(e){}
     } else {
-      if (state === 'error') setMascot('mascot_sad.jpg');
-      else if (state === 'thinking') setMascot('icon_dazai.jpg');
+      if (state === 'error') setMascot('mascot_surprised.jpg', 1600);
+      else if (state === 'approval') setMascot('mascot_surprised.jpg');
+      else if (state === 'thinking' || state === 'writing' || state === 'tool') setMascot('mascot_think.jpg');
+      else if (state === 'done') setMascot('mascot_laugh.jpg', 1800);
       else setMascot('mascot_happy.jpg');
     }
   }
@@ -984,8 +1024,11 @@
         var res = origApplyReply.apply(this, arguments);
         d = d || {};
         if (d.pending && d.pending.length) {
+          LS.replyExpr = '';
           setVisual('approval', 'بانتظار موافقتك');
         } else if (d.reply) {
+          LS.replyExpr = d.expression || 'happy';
+          LS.replyExprAt = Date.now();
           setVisual('done', 'خلصت ✓');
           if (LS.voiceSession) handleSpokenReply(d.reply);
         }
