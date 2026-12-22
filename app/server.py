@@ -12,7 +12,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from app import connectors, local_models, monitor, providers, tools
+from app import connectors, local_models, monitor, proactive, providers, tools
 from app import desktop
 from app import memory as memory_mod
 from app.browser import BROWSER
@@ -215,6 +215,17 @@ class AppContext:
                     pass
 
         threading.Thread(target=monitor_loop, daemon=True).start()
+
+        def proactive_loop():
+            while True:
+                time.sleep(4)
+                try:
+                    if not self.locked:
+                        proactive.maybe_check(self.emit, load_config())
+                except Exception:
+                    pass
+
+        threading.Thread(target=proactive_loop, daemon=True).start()
 
         def clip_cfg():
             cfg = load_config()
@@ -522,6 +533,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)[:120]})
             return self._json({"ok": True})
+        if path == "/api/proactive":
+            res = proactive.resolve(body.get("id") or "", body.get("action") or "")
+            if not res:
+                return self._json({"ok": False, "error": "الاقتراح انتهى أو انرفض."})
+            return self._json(res)
         if path == "/api/voice_command":
             txt = str(body.get("text") or "").strip()
             if not txt:
@@ -604,9 +620,16 @@ class Handler(BaseHTTPRequestHandler):
         before_muted = bool(cfg.get("wake_muted"))
         for k in ("provider", "model", "theme", "allow_mouse", "persona", "voice_reply",
                   "monitor", "clipboard_watch", "wake_word", "wake_muted", "downloads_watch",
-                  "tray", "macros"):
+                  "tray", "proactive", "proactive_interval", "gaming_mode", "macros"):
             if k in body:
                 cfg[k] = body[k]
+        try:
+            pi = int(cfg.get("proactive_interval") or 60)
+        except Exception:
+            pi = 60
+        cfg["proactive_interval"] = pi if pi in (30, 60, 120) else 60
+        cfg["proactive"] = bool(cfg.get("proactive", False))
+        cfg["gaming_mode"] = bool(cfg.get("gaming_mode", False))
         if "default_provider" in body:
             dp = str(body.get("default_provider") or "").strip()
             if dp == "" or dp in providers.PROVIDERS:

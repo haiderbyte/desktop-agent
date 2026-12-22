@@ -103,6 +103,13 @@
       '.dd36-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0}',
       '.dd36-toggle input{width:auto}',
       '.dd36-muted{color:#f2a3a3 !important;border-color:#7a3a3a !important}',
+      '.dd36Suggest{background:var(--panel,#0d231a);border:1px solid var(--accent,#58d7a5);border-radius:14px;padding:11px 12px;margin:8px 0;font-size:13px;line-height:1.7;box-shadow:0 6px 20px rgba(0,0,0,.22)}',
+      '.dd36Suggest .dd36SugTitle{font-size:11.5px;color:var(--muted,#8fb3a2);margin-bottom:4px}',
+      '.dd36Suggest .dd36SugText{margin-bottom:8px}',
+      '.dd36Suggest .dd36SugBtns{display:flex;gap:8px}',
+      '.dd36Suggest button{flex:1;border-radius:10px;padding:6px 8px;font-family:inherit;font-size:12.5px;cursor:pointer}',
+      '.dd36Suggest .dd36SugOk{background:var(--accent,#58d7a5);color:#07130e;border:1px solid var(--accent,#58d7a5);font-weight:600}',
+      '.dd36Suggest .dd36SugNo{background:transparent;color:var(--ink,#e9f4ee);border:1px solid var(--line,#1f4436)}',
       '@media (prefers-reduced-motion: reduce){.dd36-orb,.dd36-dots i,.dd36-ring.on{animation:none!important}}'
     ].join('\n');
     doc.head.appendChild(style);
@@ -266,6 +273,15 @@
       else fs.textContent = 'قل «يا دزاي» — الاستماع شغال';
     }
   }
+  function updateProactiveUI(){
+    var cfg = (window.S && window.S.cfg) || {};
+    var op = $('optProactive');
+    if (op) op.checked = !!cfg.proactive;
+    var oi = $('proactiveInterval');
+    if (oi) oi.value = String(cfg.proactive_interval || 60);
+    var og = $('optGaming');
+    if (og) og.checked = !!cfg.gaming_mode;
+  }
   function applyStateData(d){
     if (!d || d.locked) return;
     var c = d.cfg || {};
@@ -281,6 +297,7 @@
       window.S.windowsUser = d.windows_user || '';
     }
     updateMuteUI();
+    updateProactiveUI();
     syncWake();
   }
 
@@ -712,6 +729,48 @@
     }
   }
 
+  // ---------------------------------------------------------- الاقتراح الاستباقي (AYO)
+  function handleProactiveSuggestion(ev){
+    var text = String(ev.text || '').trim();
+    if (!text) return;
+    LS.proactiveSeen = LS.proactiveSeen || {};
+    if (ev.id && LS.proactiveSeen[ev.id]) return;
+    if (ev.id) LS.proactiveSeen[ev.id] = true;
+    if (IS_FLOAT) {
+      setBubbleText(('اقتراح: ' + text).slice(0, 180), {state: 'done'});
+      if (LS.voiceSession || LS.voiceReply) speakText(text, false);
+      return;
+    }
+    var box = $('messages');
+    if (!box) return;
+    var card = ce('div', 'dd36Suggest');
+    card.id = 'dd36Sug_' + (ev.id || Date.now());
+    if (ev.title) card.appendChild(ce('div', 'dd36SugTitle', 'اقتراح من سياق: ' + String(ev.title).slice(0, 90)));
+    card.appendChild(ce('div', 'dd36SugText', text));
+    var btns = ce('div', 'dd36SugBtns');
+    var ok = ce('button', 'dd36SugOk', 'سويه');
+    ok.type = 'button';
+    var no = ce('button', 'dd36SugNo', 'ليس الآن');
+    no.type = 'button';
+    ok.onclick = function(){
+      ok.disabled = true;
+      fetch('/api/proactive', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: ev.id || '', action: 'accept'})}).catch(function(){});
+      if (card.parentNode) card.parentNode.removeChild(card);
+      if (typeof window.sendChat === 'function') window.sendChat(text);
+      else if (typeof window.quickTool === 'function') window.quickTool('read_screen', {question: text});
+    };
+    no.onclick = function(){
+      fetch('/api/proactive', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: ev.id || '', action: 'dismiss'})}).catch(function(){});
+      if (card.parentNode) card.parentNode.removeChild(card);
+    };
+    btns.appendChild(ok); btns.appendChild(no);
+    card.appendChild(btns);
+    box.appendChild(card);
+    box.scrollTop = box.scrollHeight;
+  }
+
   // ---------------------------------------------------------- معالجة الأحداث
   function handleEvent36(ev){
     if (!ev || !ev.type) return;
@@ -785,6 +844,10 @@
       }
       return;
     }
+    if (ev.type === 'proactive_suggestion') {
+      handleProactiveSuggestion(ev);
+      return;
+    }
     if (ev.type === 'suggestion' && ev.suggestion) {
       var s = ev.suggestion;
       if (s.action === 'downloads') {
@@ -856,6 +919,19 @@
       var ow = mkToggle('optWake', 'الاستماع للنداء «يا دزاي» في الخلفية (يعمل تلقائيًا)');
       var om = mkToggle('optWakeMute', 'كتم الميكروفون مؤقتًا (اختصار Ctrl+Alt+M)');
       var od = mkToggle('optDlWatch', 'مراقب التنزيلات يقترح ترتيبها (بموافقتك)');
+      var op = mkToggle('optProactive', 'الوضع الاستباقي (يقرأ عنوان النافذة الحالية ويقترح مساعدة وقت اللزوم)');
+      var intervalWrap = ce('label', 'dd36-toggle');
+      intervalWrap.appendChild(ce('span', '', 'كل كم ثانية يفحص الوضع الاستباقي'));
+      var oi = ce('select');
+      oi.id = 'proactiveInterval';
+      [{v: '30', t: '30 ثانية'}, {v: '60', t: '60 ثانية'}, {v: '120', t: '120 ثانية'}].forEach(function(o){
+        var opt = ce('option', '', o.t);
+        opt.value = o.v;
+        oi.appendChild(opt);
+      });
+      intervalWrap.appendChild(oi);
+      card.appendChild(intervalWrap);
+      var og = mkToggle('optGaming', 'وضع الألعاب (Gaming Mode) — يوقف الاقتراحات أثناء اللعب');
       ow.addEventListener('change', function(){
         LS.enabled = !!ow.checked;
         if (window.S && window.S.cfg) window.S.cfg.wake_word = LS.enabled;
@@ -871,13 +947,32 @@
         fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({downloads_watch: v})}).catch(function(){});
       });
+      op.addEventListener('change', function(){
+        var v = !!op.checked;
+        if (window.S && window.S.cfg) window.S.cfg.proactive = v;
+        fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({proactive: v})}).catch(function(){});
+      });
+      oi.addEventListener('change', function(){
+        var v = parseInt(oi.value, 10) || 60;
+        if (window.S && window.S.cfg) window.S.cfg.proactive_interval = v;
+        fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({proactive_interval: v})}).catch(function(){});
+      });
+      og.addEventListener('change', function(){
+        var v = !!og.checked;
+        if (window.S && window.S.cfg) window.S.cfg.gaming_mode = v;
+        fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({gaming_mode: v})}).catch(function(){});
+      });
       card.appendChild(ce('div', 'hint',
-        'الميكروفون يسمع «يا دزاي» أو «يا وكيل». إذا تعذّر التعرف المستمر بالمتصفح يتحوّل للتسجيل وإرسال المقاطع لـWhisper (Cloudflare) لتفريغها. كل أمر يُنفَّذ بعد موافقتك، والتثبيت/الحذف عبر winget لا يتم إلا من بطاقة الموافقة.'));
+        'الميكروفون يسمع «يا دزاي» أو «يا وكيل». إذا تعذّر التعرف المستمر بالمتصفح يتحوّل للتسجيل وإرسال المقاطع لـWhisper (Cloudflare) لتفريغها. كل أمر يُنفَّذ بعد موافقتك، والتثبيت/الحذف عبر winget لا يتم إلا من بطاقة الموافقة. الوضع الاستباقي يقرأ عنوان النافذة الحالية فقط كل دورة، ويأخذ لقطة فقط إذا كان السياق يستاهل، ولا يقترح مرتين لنفس الحالة ولا أثناء الألعاب.'));
       var saveBtn = $('saveCfg');
       var anchor = saveBtn && saveBtn.closest ? saveBtn.closest('.card') : null;
       if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(card, anchor);
       else settingsTab.appendChild(card);
       updateMuteUI();
+      updateProactiveUI();
     }
   }
 

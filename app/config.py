@@ -51,6 +51,9 @@ DEFAULT_CONFIG = {
     "wake_muted": False,
     "downloads_watch": True,
     "tray": True,
+    "proactive": False,
+    "proactive_interval": 60,
+    "gaming_mode": False,
     "macros": [],
     "connectors": {},
 }

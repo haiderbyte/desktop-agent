@@ -868,6 +868,143 @@ def main():
     check("tools catalogue includes winget, close_app and day_brief",
           all(x in names36 for x in ("winget", "close_app", "day_brief")), names36)
 
+    # --- v3.6: الوضع الاستباقي (AYO) و Gaming Mode ---
+    from app import proactive as proactive_mod  # noqa: E402
+    cfg_pro0 = config.load_config()
+    check("config defaults proactive off, 60s interval, gaming mode off",
+          cfg_pro0.get("proactive") is False and cfg_pro0.get("proactive_interval") == 60
+          and cfg_pro0.get("gaming_mode") is False,
+          {k: cfg_pro0.get(k) for k in ("proactive", "proactive_interval", "gaming_mode")})
+    check("proactive module exposes window reader, game filter, worthiness and suggestion flow",
+          all(callable(getattr(proactive_mod, n, None)) for n in
+              ("active_window", "is_game", "is_worthy", "maybe_check", "resolve")))
+    win_probe = proactive_mod.active_window()
+    check("active_window returns a (title, process) tuple",
+          isinstance(win_probe, tuple) and len(win_probe) == 2, win_probe)
+    check("proactive recognizes known games",
+          proactive_mod.is_game("Counter-Strike 2", "cs2.exe")
+          and proactive_mod.is_game("Valorant", "VALORANT-Win64-Shipping.exe")
+          and not proactive_mod.is_game("main.py - Visual Studio Code", "Code.exe"))
+    check("proactive treats VS Code and code/error browser windows as worthy",
+          proactive_mod.is_worthy("main.py - Visual Studio Code", "Code.exe")
+          and proactive_mod.is_worthy("Traceback (most recent call last) - Google Chrome", "chrome.exe")
+          and proactive_mod.is_worthy("SyntaxError in app.js - Stack Overflow - Firefox", "firefox.exe"),
+          "worthiness")
+    check("proactive ignores ordinary windows",
+          not proactive_mod.is_worthy("YouTube - Google Chrome", "chrome.exe")
+          and not proactive_mod.is_worthy("مستكشف الملفات", "explorer.exe"))
+    check("UI v3.6 has proactive settings (off default, 30/60/120s, Gaming Mode) and card buttons",
+          all(x in v36_text for x in ("optProactive", "proactiveInterval", "30 ثانية", "60 ثانية",
+                                      "120 ثانية", "optGaming", "Gaming Mode", "proactive_suggestion",
+                                      "سويه", "ليس الآن", "dd36Suggest")),
+          "missing proactive UI")
+
+    saved_aw = proactive_mod.active_window
+    saved_shot = proactive_mod.desktop.screenshot
+    saved_ask = proactive_mod._ask_model
+    saved_cfg_pro = config.load_config()
+    try:
+        calls = {"aw": 0, "shot": 0}
+        proactive_mod.ST = proactive_mod._ProactiveState()
+        proactive_mod.active_window = lambda: (calls.__setitem__("aw", calls["aw"] + 1) or
+                                               ("main.py - Visual Studio Code", "Code.exe"))
+        evs_p = []
+        r_off = proactive_mod.maybe_check(evs_p.append, {"proactive": False}, force=True, now=100)
+        check("proactive off does not read title or take screenshots",
+              r_off is None and calls["aw"] == 0 and not evs_p, calls)
+        r_gm = proactive_mod.maybe_check(
+            evs_p.append, {"proactive": True, "proactive_interval": 60, "gaming_mode": True}, force=True, now=200)
+        check("Gaming Mode stops proactive suggestions before reading the title",
+              r_gm is None and calls["aw"] == 0 and not evs_p, calls)
+        calls.update({"aw": 0, "shot": 0})
+        proactive_mod.active_window = lambda: (calls.__setitem__("aw", calls["aw"] + 1) or
+                                               ("YouTube - Google Chrome", "chrome.exe"))
+        r_idle = proactive_mod.maybe_check(
+            evs_p.append, {"proactive": True, "proactive_interval": 60}, force=True, now=300)
+        check("proactive reads only the title and skips ordinary windows without screenshot",
+              r_idle is None and calls["aw"] == 1 and calls["shot"] == 0 and not evs_p, calls)
+
+        def fake_shot_pro(save_dir=None):
+            calls["shot"] += 1
+            d = save_dir or tempfile.gettempdir()
+            os.makedirs(d, exist_ok=True)
+            pth = os.path.join(d, "shot%d.png" % calls["shot"])
+            with open(pth, "wb") as _f:
+                _f.write(b"\x89PNG\r\n\x1a\nfake")
+            return pth, ""
+        proactive_mod.desktop.screenshot = fake_shot_pro
+        proactive_mod._ask_model = lambda cfg, title, b64: "أشرح لك الخطأ الظاهر في المحرر"
+        proactive_mod.active_window = lambda: ("main.py - Visual Studio Code", "Code.exe")
+        proactive_mod.ST = proactive_mod._ProactiveState()
+        evs_p = []
+        item_p = proactive_mod.maybe_check(
+            evs_p.append, {"proactive": True, "proactive_interval": 60}, force=True, now=1000)
+        check("proactive screenshots a worthy window and emits one suggestion card event",
+              bool(item_p) and calls["shot"] == 1
+              and any(e.get("type") == "proactive_suggestion" and e.get("text") == item_p["text"]
+                      and e.get("id") == item_p["id"] for e in evs_p),
+              (item_p, evs_p))
+        before_shot = calls["shot"]
+        r_same = proactive_mod.maybe_check(
+            evs_p.append, {"proactive": True, "proactive_interval": 60}, force=True, now=1100)
+        check("proactive never suggests twice for the same state",
+              r_same is None and calls["shot"] == before_shot
+              and len([e for e in evs_p if e.get("type") == "proactive_suggestion"]) == 1,
+              (r_same, calls, evs_p))
+        proactive_mod.active_window = lambda: ("other.js - Visual Studio Code", "Code.exe")
+        r_cool = proactive_mod.maybe_check(
+            evs_p.append, {"proactive": True, "proactive_interval": 60}, force=True, now=1030)
+        check("proactive waits a cooldown before suggesting a different state",
+              r_cool is None and calls["shot"] == before_shot, (r_cool, calls))
+        item_p2 = proactive_mod.maybe_check(
+            evs_p.append, {"proactive": True, "proactive_interval": 60}, force=True, now=1200)
+        check("proactive suggests again for a new state after the cooldown",
+              bool(item_p2) and item_p2["id"] != item_p["id"], item_p2)
+        r_acc = proactive_mod.resolve(item_p["id"], "accept")
+        r_acc2 = proactive_mod.resolve(item_p["id"], "accept")
+        r_dis = proactive_mod.resolve(item_p2["id"], "dismiss")
+        check("proactive suggestions resolve accept/dismiss once",
+              bool(r_acc) and r_acc.get("ok") is True and r_acc.get("text") == item_p["text"]
+              and r_acc.get("action") == "accept" and r_acc2 is None
+              and bool(r_dis) and r_dis.get("ok") is True and r_dis.get("action") == "dismiss",
+              (r_acc, r_acc2, r_dis))
+        proactive_mod.ST = proactive_mod._ProactiveState()
+        proactive_mod.active_window = lambda: ("Valorant", "VALORANT.exe")
+        before_shot = calls["shot"]
+        r_game = proactive_mod.maybe_check(
+            evs_p.append, {"proactive": True, "proactive_interval": 60}, force=True, now=3000)
+        check("proactive stays quiet while a known game is active",
+              r_game is None and calls["shot"] == before_shot, (r_game, calls))
+    finally:
+        proactive_mod.active_window = saved_aw
+        proactive_mod.desktop.screenshot = saved_shot
+        proactive_mod._ask_model = saved_ask
+        proactive_mod.ST = proactive_mod._ProactiveState()
+        config.save_config(saved_cfg_pro)
+
+    st, d = req(port, "POST", "/api/config",
+                {"proactive": True, "proactive_interval": 120, "gaming_mode": True}, token=tok)
+    cfg_pro = config.load_config()
+    check("POST /api/config saves proactive toggle, interval and Gaming Mode",
+          st == 200 and cfg_pro.get("proactive") is True and cfg_pro.get("proactive_interval") == 120
+          and cfg_pro.get("gaming_mode") is True, (st, cfg_pro.get("proactive_interval")))
+    st, d = req(port, "POST", "/api/config", {"proactive_interval": 37}, token=tok)
+    check("invalid proactive interval falls back to 60",
+          config.load_config().get("proactive_interval") == 60)
+    req(port, "POST", "/api/config", {"proactive": False, "proactive_interval": 60, "gaming_mode": False}, token=tok)
+    proactive_mod.ST = proactive_mod._ProactiveState()
+    proactive_mod.ST.pending["p_smoke"] = {"id": "p_smoke", "text": "أشرح لك الخطأ",
+                                           "title": "main.py - Visual Studio Code", "ts": 1}
+    st, d = req(port, "POST", "/api/proactive", {"id": "p_smoke", "action": "accept"}, token=tok)
+    check("POST /api/proactive accept returns the suggestion text for chat",
+          st == 200 and d.get("ok") is True and d.get("text") == "أشرح لك الخطأ", (st, d))
+    st, d = req(port, "POST", "/api/proactive", {"id": "p_smoke", "action": "accept"}, token=tok)
+    check("POST /api/proactive on a consumed suggestion returns ok false",
+          st == 200 and d.get("ok") is False and d.get("error"), (st, d))
+    proactive_mod.ST = proactive_mod._ProactiveState()
+    st, d = req(port, "POST", "/api/proactive", {"id": "missing", "action": "dismiss"}, token=tok)
+    check("POST /api/proactive dismiss unknown id is safe", st == 200 and d.get("ok") is False)
+
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402
     try:
