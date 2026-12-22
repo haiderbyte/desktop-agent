@@ -59,6 +59,23 @@ def _tokens(text):
     return out
 
 
+def _parse_json_lenient(txt):
+    """قراءة JSON متسامحة: يقبل الفواصل العادية والاقتباس المفرد والمسارات الويندوزية الخام."""
+    raw = str(txt if txt is not None else "").strip()
+    if not raw:
+        return {}
+    for candidate in (raw, raw.replace("'", '"')):
+        try:
+            return json.loads(candidate)
+        except Exception:
+            pass
+    fixed = re.sub(r'(?<!\\)\\(?![\\/"bfnrtu])', r'\\\\', raw)
+    try:
+        return json.loads(fixed)
+    except Exception:
+        return {}
+
+
 def normalize_steps(steps):
     """يحوّل الخطوات من نص/قائمة/JSON إلى قائمة موحّدة: tool أو prompt."""
     if steps is None:
@@ -95,10 +112,7 @@ def normalize_steps(steps):
                 if args is None:
                     args = {}
                 if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except Exception:
-                        args = {}
+                    args = _parse_json_lenient(args)
                 if not isinstance(args, dict):
                     args = {}
                 out.append({"type": "tool", "name": tool[:60], "args": args})
@@ -115,13 +129,7 @@ def normalize_steps(steps):
                 args = {}
                 rest = (m.group(2) or "").strip()
                 if rest:
-                    try:
-                        args = json.loads(rest)
-                    except Exception:
-                        try:
-                            args = json.loads(rest.replace("'", '"'))
-                        except Exception:
-                            args = {}
+                    args = _parse_json_lenient(rest)
                 if not isinstance(args, dict):
                     args = {}
                 out.append({"type": "tool", "name": m.group(1)[:60], "args": args})

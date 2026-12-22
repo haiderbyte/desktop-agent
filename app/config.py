@@ -56,6 +56,7 @@ DEFAULT_CONFIG = {
     "gaming_mode": False,
     "skill_single_approval": False,
     "sound_events": False,
+    "onboarding_done": False,
     "macros": [],
     "connectors": {},
 }

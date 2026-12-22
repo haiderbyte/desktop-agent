@@ -412,6 +412,22 @@ def provider_status(cfg, provider):
                 return {"provider": "worker", "status": "connected",
                         "message": "الـWorker موجود، لكن ما فيه قائمة نماذج — اكتب اسم النموذج يدويًا."}
             return {"provider": "worker", "status": "error", "message": str(e)}
+    if provider in ("gemini", "groq", "openrouter", "openai"):
+        name = PROVIDERS.get(provider, {}).get("name", provider)
+        key = get_key(cfg, provider)
+        if not key:
+            return {"provider": provider, "status": "no_token",
+                    "message": "ما فيه مفتاح — الصق مفتاح %s أولًا." % name}
+        try:
+            list_models(provider, key=key, cfg=cfg)
+            return {"provider": provider, "status": "connected",
+                    "message": "متصل — %s جاهز." % name}
+        except ProviderError as e:
+            code = getattr(e, "code", None)
+            if code in (401, 403):
+                return {"provider": provider, "status": "wrong_token",
+                        "message": "المفتاح غير صحيح أو منتهي — تأكد منه وجرّب مرة ثانية."}
+            return {"provider": provider, "status": "error", "message": str(e)}
     return {"provider": provider, "status": "unknown", "message": "حالة غير معروفة."}
 
 

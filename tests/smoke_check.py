@@ -15,6 +15,10 @@ import os
 import socket
 import stat
 import sys
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 import tempfile
 import urllib.parse
 
@@ -1188,7 +1192,7 @@ def main():
           bool(sk1) and created1 is True and bool(sk1.get("id")) and sk1.get("schedule") == "كل يوم 09:00"
           and os.path.exists(sk_path) and os.path.getsize(sk_path) > 0, sk1)
     sk2, created2 = ks.save_skill("فحص مجلد", "افحص مجلدي",
-                                  "أداة: list_dir {\"path\": \"%s\"}" % TMP_CFG)
+                                  "أداة: list_dir " + json.dumps({"path": TMP_CFG}, ensure_ascii=False))
     check("v3.9 skill accepts string steps and normalizes them",
           bool(sk2) and created2 is True and sk2["steps"][0]["type"] == "tool"
           and sk2["steps"][0]["name"] == "list_dir"
@@ -1335,6 +1339,40 @@ def main():
           (st, cfg_v39b.get("skill_single_approval"), cfg_v39b.get("sound_events")))
     req(port, "POST", "/api/config", {"skill_single_approval": False, "sound_events": False}, token=tok)
 
+    # --- v3.9: شاشة الترحيب (أول تشغيل) ---
+    cfg_onb0 = config.load_config()
+    check("v3.9 onboarding_done defaults to False",
+          cfg_onb0.get("onboarding_done") is False, cfg_onb0.get("onboarding_done"))
+    st, d = req(port, "POST", "/api/config", {"onboarding_done": True}, token=tok)
+    cfg_onb1 = config.load_config()
+    check("v3.9 POST /api/config saves onboarding_done true",
+          st == 200 and isinstance(d, dict) and (d.get("cfg") or {}).get("onboarding_done") is True
+          and cfg_onb1.get("onboarding_done") is True,
+          (st, (d or {}).get("cfg", {}).get("onboarding_done") if isinstance(d, dict) else d))
+    req(port, "POST", "/api/config", {"onboarding_done": False}, token=tok)
+
+    saved_req_onb = providers.request_json
+    try:
+        providers.request_json = lambda *a, **k: {"models": [
+            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}]}
+        cfg_onb_chk = config.load_config()
+        keys_onb = dict(cfg_onb_chk.get("keys") or {})
+        keys_onb["gemini"] = "smoke-gemini-key"
+        cfg_onb_chk["keys"] = keys_onb
+        st_gem_ok = providers.provider_status(cfg_onb_chk, "gemini")
+        check("v3.9 provider_status supports gemini",
+              st_gem_ok.get("status") == "connected", st_gem_ok)
+
+        def fake_401_onb(*a, **k):
+            raise providers.ProviderError("مفتاح خاطئ", code=401)
+
+        providers.request_json = fake_401_onb
+        st_gem_bad = providers.provider_status(cfg_onb_chk, "gemini")
+        check("v3.9 provider_status reports wrong gemini key",
+              st_gem_bad.get("status") == "wrong_token", st_gem_bad)
+    finally:
+        providers.request_json = saved_req_onb
+
     # --- v3.9: طبقة الواجهة (مكان حي، أسلوبي، المهارات، /مهارة) ---
     st, body = req(port, "GET", "/assets/ui_v39.js")
     v39_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
@@ -1346,6 +1384,19 @@ def main():
                              "تعلّم من هذه المحادثة", "skillsPage", "skillsList",
                              "شغّل المهارة بموافقة واحدة", "/مهارة", "/api/style",
                              "/api/skills", "IS_FLOAT")), st)
+    check("v3.9 onboarding screen markers and first-run flag",
+          st == 200 and all(x in v39_text for x in
+                            ("dd39-onb", "onboarding_done", "maybeShowOnboarding", "showOnboarding",
+                             "onbNext", "onbSkip", "onbBack", "onbCheck", "onbCheckConnection",
+                             "onbSetMouse", "onbSetPersona", "onbSetWake", "onbSetDownloads",
+                             "onbSetSound", "onbSetProactive", "onbCharStage", "dd39-onbWand",
+                             "https://dazai-chat.dzarix34.workers.dev",
+                             "https://aistudio.google.com/apikey",
+                             "https://console.groq.com/keys",
+                             "أستطيع أن أفعل كذا", "تخطي", "ابدأ",
+                             "الشخصية", "الأدوات", "الذكاء", "الرسم", "الربط", "الصوت",
+                             "الذاكرة والمهارات", "الألعاب", "الصلاحيات والإعدادات الافتراضية",
+                             "dd39-onbCard", "prefers-reduced-motion")), "missing onboarding markers")
     check("v3.9 living UI animations use transform/opacity only",
           "transform:" in v39_text and "opacity:" in v39_text
           and "@keyframes dd39Idle" in v39_text and "@keyframes dd39Blink" in v39_text

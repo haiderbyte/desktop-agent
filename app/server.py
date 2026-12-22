@@ -667,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("provider", "model", "theme", "allow_mouse", "persona", "voice_reply",
                   "monitor", "clipboard_watch", "wake_word", "wake_muted", "downloads_watch",
                   "tray", "proactive", "proactive_interval", "gaming_mode",
-                  "skill_single_approval", "sound_events", "macros"):
+                  "skill_single_approval", "sound_events", "onboarding_done", "macros"):
             if k in body:
                 cfg[k] = body[k]
         try:
@@ -679,6 +679,7 @@ class Handler(BaseHTTPRequestHandler):
         cfg["gaming_mode"] = bool(cfg.get("gaming_mode", False))
         cfg["skill_single_approval"] = bool(cfg.get("skill_single_approval", False))
         cfg["sound_events"] = bool(cfg.get("sound_events", False))
+        cfg["onboarding_done"] = bool(cfg.get("onboarding_done", False))
         if "default_provider" in body:
             dp = str(body.get("default_provider") or "").strip()
             if dp == "" or dp in providers.PROVIDERS:
