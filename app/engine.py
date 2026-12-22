@@ -129,6 +129,8 @@ class Engine:
         self.request_modes = []
         self.pinned_provider = ""
         self.last_switches = []
+        self.last_model = ""
+        self.command_retry_done = False
 
     def _locked(self):
         try:
@@ -157,6 +159,8 @@ class Engine:
 
     def _with_activity(self, d):
         d["activity"] = list(self.activity)
+        if getattr(self, "last_model", ""):
+            d.setdefault("model", self.last_model)
         return d
 
     # ---------- أدوات مساعدة ----------
@@ -185,6 +189,10 @@ class Engine:
         elif prov == "worker":
             if not providers.worker_config(cfg)["url"]:
                 return None, "حط رابط الـWorker في الإعدادات أولًا."
+            if not model:
+                model = providers.worker_config(cfg)["model"] or providers.WORKER_DEFAULT_MODEL
+                cfg = dict(cfg)
+                cfg["model"] = model
         elif not p.get("optional_key") and not p.get("local") and not key:
             return None, "حط مفتاح %s في الإعدادات أولًا." % (p.get("name") or prov)
         if prov == "custom" and not providers.get_base(cfg, prov):
@@ -412,6 +420,28 @@ class Engine:
                 self.pinned_provider = str(used.get("id"))
             elif used.get("id") == "primary":
                 self.pinned_provider = ""
+        if isinstance(res, dict) and res.get("model"):
+            self.last_model = str(res.get("model"))
+            if res.get("model_fallback"):
+                m_text = "النموذج %s غير متاح — استخدمت %s بدلًا منه." % (
+                    res.get("requested_model") or "", res.get("model"))
+                if notify:
+                    try:
+                        self.emit({"type": "notice", "text": m_text})
+                    except Exception:
+                        pass
+                self._act("model", m_text, model=res.get("model"),
+                          requested=res.get("requested_model") or "")
+        if isinstance(res, dict) and res.get("tools_disabled"):
+            err_txt = str(res.get("tools_error") or "")
+            t_text = "المزوّد رفض الأدوات (400)%s — أعدت المحاولة بدون أدوات." % (
+                (": " + err_txt) if err_txt else "")
+            if notify:
+                try:
+                    self.emit({"type": "notice", "text": t_text})
+                except Exception:
+                    pass
+            self._act("no_tools", t_text, error=err_txt)
         return res
 
     def _step(self):
@@ -483,6 +513,7 @@ class Engine:
     # ---------- الواجهة العامة ----------
     def chat(self, text, files=None, mode="", source="ui"):
         with self.lock:
+            self.command_retry_done = False
             if self._locked():
                 return {"locked": True, "reply": "التطبيق مقفل. اكتب كلمة المرور أولًا.", "pending": [], "expression": "sad", "tools": [], "activity": []}
             modes = self._parse_modes(mode)
@@ -568,20 +599,46 @@ class Engine:
                 else:
                     result = "المستخدم رفض تنفيذ هذا الأمر."
                     self._act("rejected", "رفضت أداة: %s" % name_ar, name=item["name"], name_ar=name_ar)
+                failed, err_reason, hint = False, "", ""
                 if approved:
-                    short_result = str(result).replace("\n", " ").strip()
-                    if len(short_result) > 300:
-                        short_result = short_result[:300] + "…"
-                    self._act("result", "النتيجة: " + short_result, name=item["name"], name_ar=name_ar)
+                    try:
+                        failed, err_reason, hint = tools.detect_failure(item["name"], result)
+                    except Exception:
+                        failed, err_reason, hint = False, "", ""
+                    if failed:
+                        self._act("tool_failed",
+                                  "فشل تشغيل الأداة: %s — %s" % (name_ar, (err_reason or "")[:180]),
+                                  name=item["name"], name_ar=name_ar, failed=True,
+                                  error=err_reason, hint=hint)
+                    else:
+                        short_result = str(result).replace("\n", " ").strip()
+                        if len(short_result) > 300:
+                            short_result = short_result[:300] + "…"
+                        self._act("result", "النتيجة: " + short_result, name=item["name"], name_ar=name_ar)
                     if item["name"] == "read_screen":
                         try:
                             self.emit({"type": "screen_explain", "text": str(result)[:800]})
                         except Exception:
                             pass
                     self._live("writing", "أكتب…")
-                results.append({"name": item["name"], "name_ar": name_ar, "approved": approved,
-                                "result": str(result)[:1500]})
-                self.history.append({"role": "tool", "call_id": cid, "name": item["name"], "result": str(result)[:6000]})
+                res_item = {"name": item["name"], "name_ar": name_ar, "approved": approved,
+                            "result": str(result)[:1500], "ok": not failed}
+                if failed:
+                    res_item["failed"] = True
+                    res_item["error"] = err_reason
+                    if hint:
+                        res_item["hint"] = hint
+                results.append(res_item)
+                model_result = str(result)[:6000]
+                if failed and hint:
+                    if not self.command_retry_done:
+                        self.command_retry_done = True
+                        model_result += ("\n\n[اقتراح التصحيح للموديل — أعد المحاولة مرة واحدة فقط بأمر مصحّح، "
+                                         "أو اشرح السبب للمستخدم إن ما انحلّت]: " + hint)
+                    else:
+                        model_result += ("\n\n[توقّف: سبق أن فشلت الأداة وجُرّبت إعادة المحاولة — "
+                                         "لا تعد المحاولة، اشرح السبب للمستخدم باقتضاب.]")
+                self.history.append({"role": "tool", "call_id": cid, "name": item["name"], "result": model_result})
                 if item.get("quick"):
                     quick_results.append((item, approved, result))
             self.pending_order = [c for c in self.pending_order if c in self.pending]

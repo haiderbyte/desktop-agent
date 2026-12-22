@@ -578,6 +578,8 @@
     if (d) {
       var stMap = {connected: 'متصل', wrong_token: 'المفتاح غير صحيح', no_token: 'ما فيه مفتاح',
                    no_url: 'ما فيه رابط', no_account_id: 'ما فيه معرّف حساب', wrong_account: 'معرّف الحساب غلط',
+                   wrong_url: 'الرابط غلط', model_unavailable: 'النموذج غير متاح',
+                   worker_rejected: 'الـWorker رفض الطلب', no_connection: 'ما فيه اتصال',
                    error: 'فيه مشكلة', unknown: 'غير معروف'};
       var label = stMap[d.status] || d.status || 'غير معروف';
       setMsg(msg, 'الحالة: ' + label + (d.message ? ' — ' + d.message : ''), d.status === 'connected');
@@ -593,6 +595,8 @@
     if (d) {
       var stMap = {connected: 'متصل', wrong_token: 'المفتاح غير صحيح', no_token: 'ما فيه مفتاح',
                    no_url: 'ما فيه رابط', no_account_id: 'ما فيه معرّف حساب', wrong_account: 'معرّف الحساب غلط',
+                   wrong_url: 'الرابط غلط', model_unavailable: 'النموذج غير متاح',
+                   worker_rejected: 'الـWorker رفض الطلب', no_connection: 'ما فيه اتصال',
                    error: 'فيه مشكلة', unknown: 'غير معروف'};
       var label = stMap[d.status] || d.status || 'غير معروف';
       setMsg(msg, 'الحالة: ' + label + (d.message ? ' — ' + d.message : ''), d.status === 'connected');
@@ -631,7 +635,7 @@
     }
     try {
       var aboutEl = $('aboutText');
-      if (aboutEl) aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 4.1');
+      if (aboutEl) aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 4.2');
     } catch(e){}
   }
 
@@ -641,7 +645,7 @@
   }
   boot40();
   window.DD40 = {
-    version: '4.1.0',
+    version: '4.2.0',
     loadProjects: loadProjects,
     refreshFallbacks: refreshFallbacks,
     scanProjects: scanProjects

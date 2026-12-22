@@ -9,7 +9,7 @@
 
   var IS_FLOAT = !!window.__DAZAI_FLOAT__;
   var doc = document;
-  var VERSION = '4.1.0';
+  var VERSION = '4.2.0';
 
   var reduce = false;
   try {

@@ -13,7 +13,7 @@
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Tahoma,sans-serif;overflow:hidden;user-select:none}
 #floatApp{padding:8px;display:flex;flex-direction:column;align-items:center;gap:6px;position:relative}
 #floatStage{position:relative;width:104px;height:104px;display:flex;align-items:center;justify-content:center}
-#floatChar{width:96px;height:96px;object-fit:cover;border-radius:18px;border:1px solid var(--line);background:var(--panel2)}
+#floatChar{width:96px;height:96px;object-fit:cover;object-position:100% 50%;border-radius:50%;border:2px solid var(--accent,#58d7a5);background:var(--panel2);box-shadow:0 0 0 3px rgba(88,215,165,.14)}
 .dd36-ring{position:absolute;inset:-6px;border-radius:24px;border:2px solid var(--accent);opacity:0;pointer-events:none}
 .dd36-ring.on{animation:dd36Ring 1.2s ease-out infinite}
 @keyframes dd36Ring{0%{transform:scale(.94);opacity:.85}100%{transform:scale(1.12);opacity:0}}
@@ -39,7 +39,7 @@ html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",
 <div id="floatApp">
   <div id="floatStage">
     <div class="dd36-ring" id="floatRing"></div>
-    <img id="floatChar" src="/assets/mascot_happy.jpg" alt="دزاي">
+    <img id="floatChar" src="/assets/mascot_happy.jpg" alt="دزاي" onerror="this.onerror=null;this.src='/assets/icon_dazai.jpg';">
   </div>
   <div id="floatBubble" title="اضغط لفتح التطبيق">جاهز</div>
   <div id="floatRow">
@@ -52,5 +52,6 @@ html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",
 <script src="/assets/ui_v36.js"></script>
 <script src="/assets/ui_v37.js"></script>
 <script src="/assets/ui_v39.js"></script>
+<script src="/assets/ui_v42.js"></script>
 </body>
 </html>

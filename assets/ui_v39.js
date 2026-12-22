@@ -774,7 +774,7 @@
     }
     try {
       var aboutEl = $('aboutText');
-      if (aboutEl) aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 4.1');
+      if (aboutEl) aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 4.2');
     } catch(e){}
   }
 
@@ -1124,7 +1124,7 @@
   }
 
   window.DD39 = {
-    version: '4.1.0',
+    version: '4.2.0',
     daypart: dayPartNow,
     openSkill: openSkillCommand,
     playSound: playSound,

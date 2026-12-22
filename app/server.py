@@ -26,7 +26,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -429,6 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             "projects_root": APP.projects.root() if APP.projects is not None else "",
             "fallbacks_max": providers.MAX_FALLBACKS,
             "chain": providers.public_chain(cfg),
+            "last_model": getattr(APP.engine, "last_model", ""),
         }
 
     # ---------------- GET ----------------
@@ -454,6 +455,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra_tag += '\n<script src="/assets/ui_v39.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v40.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v41.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v42.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
@@ -798,8 +800,10 @@ class Handler(BaseHTTPRequestHandler):
             elif str(cf.get("model") or "").strip() or now_cf:
                 cfg["model"] = str(cf.get("model") or "").strip() or providers.CLOUDFLARE_DEFAULT_MODEL
             cfg["cloudflare"] = cf
-        if cfg.get("provider") == "worker" and (cfg.get("model") or "").strip():
+        if cfg.get("provider") == "worker":
             w = dict(cfg.get("worker") or {})
+            if not (cfg.get("model") or "").strip():
+                cfg["model"] = str(w.get("model") or "").strip() or providers.WORKER_DEFAULT_MODEL
             w["model"] = str(cfg.get("model")).strip()
             cfg["worker"] = w
         save_config(cfg)

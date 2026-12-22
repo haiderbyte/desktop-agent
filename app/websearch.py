@@ -11,7 +11,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DazaiDesktop/4.1"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DazaiDesktop/4.2"
 MAX_RESULTS = 8
 MAX_SOURCES = 4
 MAX_PAGE_CHARS = 4200

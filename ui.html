@@ -278,7 +278,7 @@ canvas.game{background:var(--panel2);border:1px solid var(--line);border-radius:
         </div>
         <div id="workerWrap" class="hidden">
           <label>رابط الـWorker</label>
-          <input id="workerUrl" placeholder="https://your-worker.workers.dev/v1" autocomplete="off">
+          <input id="workerUrl" placeholder="https://your-worker.workers.dev" autocomplete="off">
           <label>نوع الهيدر المرسل مع المفتاح</label>
           <select id="workerAuth">
             <option value="bearer">Authorization: Bearer</option>
@@ -347,7 +347,7 @@ canvas.game{background:var(--panel2);border:1px solid var(--line);border-radius:
       </div>
       <div class="card">
         <h3>حول</h3>
-        <p class="smallText" id="aboutText">DazaiDesktop 4.1 — مساعد سطح مكتب عربي محلي، إعداداتك تُحفظ في %APPDATA%\DazaiDesktop وتبقى بعد التحديث.</p>
+        <p class="smallText" id="aboutText">DazaiDesktop 4.2 — مساعد سطح مكتب عربي محلي، إعداداتك تُحفظ في %APPDATA%\DazaiDesktop وتبقى بعد التحديث.</p>
       </div>
     </section>
   </main>
@@ -719,7 +719,7 @@ function cfInitialStatus(){
 function workerInitialStatus(){
   var w = S.cfg.worker || {};
   if (!(w.url || '').trim()) return 'غير مربوط: ما فيه رابط';
-  if (!w.has_token) return 'ما فيه كلمة سر/توكن';
+  if (!w.has_token) return 'جاهز — بدون توكن (اختياري) — اضغط فحص الاتصال للتأكد';
   return 'جاهز — اضغط فحص الاتصال للتأكد';
 }
 function renderCfRecommended(){
@@ -802,7 +802,7 @@ function fillKey(){
 }
 function applyProviderStatus(prefix, res){
   if (!res) return;
-  var map = {connected:'متصل', wrong_token:'المفتاح غير صحيح', no_account_id:'ما فيه معرّف حساب', no_token:'ما فيه مفتاح', no_url:'ما فيه رابط', wrong_account:'معرّف الحساب غلط', error:'فيه مشكلة'};
+  var map = {connected:'متصل', wrong_token:'المفتاح غير صحيح', no_account_id:'ما فيه معرّف حساب', no_token:'ما فيه مفتاح', no_url:'ما فيه رابط', wrong_account:'معرّف الحساب غلط', wrong_url:'الرابط غلط', model_unavailable:'النموذج غير متاح', worker_rejected:'الـWorker رفض الطلب', no_connection:'ما فيه اتصال', error:'فيه مشكلة'};
   var label = map[res.status] || res.status || 'غير معروف';
   var el = $(prefix + 'Status');
   if (el) el.textContent = 'الحالة: ' + label + (res.message ? ' — ' + res.message : '');

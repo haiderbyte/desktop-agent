@@ -642,6 +642,239 @@ def preview(name, a):
     return name + " " + json.dumps(a, ensure_ascii=False)[:200]
 
 
+def clean_powershell_command(command):
+    """يطهّر أمر PowerShell: اقتباسات مستقيمة، إزالة أحرف مخفية، وضبط here-strings لسطر صحيح."""
+    s = str(command or "")
+    s = s.replace("\u200b", "").replace("\ufeff", "")
+    s = s.translate(str.maketrans({"“": '"', "”": '"', "„": '"', "‟": '"',
+                                   "‘": "'", "’": "'", "‚": "'", "‛": "'"}))
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    lines = s.split("\n")
+    out = []
+    in_here = False
+    here_q = ""
+    for raw_line in lines:
+        line = raw_line
+        if not in_here:
+            stripped = line.lstrip()
+            m = None
+            if not stripped.startswith("#"):
+                m = re.search(r'(^|[\s=(,{;])(@["\'])(.*)$', line)
+            if m:
+                opener = m.group(2)
+                rest = m.group(3)
+                prefix = line[:m.start(2)]
+                if rest.strip():
+                    out.append((prefix + opener).rstrip())
+                    out.append(rest.strip())
+                else:
+                    out.append((prefix + opener).rstrip())
+                in_here = True
+                here_q = opener[1]
+            else:
+                out.append(line)
+        else:
+            close = here_q + "@"
+            idx = line.find(close)
+            if idx != -1:
+                before = line[:idx]
+                after = line[idx + len(close):]
+                if idx > 0 and before.strip():
+                    out.append(before.rstrip())
+                    out.append(close + after.rstrip())
+                else:
+                    out.append(line.rstrip())
+                in_here = False
+                here_q = ""
+            else:
+                out.append(line)
+    return "\n".join(out).strip()
+
+
+def validate_powershell_command(command):
+    """يفحص الأمر قبل التنفيذ: فراغ، here-string، اقتباسات، وأقواس. يعيد قائمة مشاكل عربية."""
+    cmd = str(command or "").strip()
+    if not cmd:
+        return ["الأمر فاضي — اكتب أمر PowerShell."]
+    problems = []
+    if len(cmd) > 12000:
+        problems.append("الأمر طويل جدًا.")
+    # فحص here-strings وأزلها قبل فحص الاقتباسات
+    lines = cmd.split("\n")
+    in_here = False
+    here_q = ""
+    rest_lines = []
+    for line in lines:
+        if not in_here:
+            m = re.search(r'(@["\'])\s*$', line)
+            if m and not line.lstrip().startswith("#"):
+                in_here = True
+                here_q = m.group(1)[1]
+                continue
+            if re.search(r'@["\']\S', line):
+                problems.append("here-string لازم تبدأ @' أو @\" في نهاية السطر.")
+                continue
+            rest_lines.append(line)
+        else:
+            close = here_q + "@"
+            if line.strip() == close or line.strip().startswith(close):
+                in_here = False
+                here_q = ""
+            elif close in line:
+                problems.append("إغلاق here-string لازم يكون في بداية السطر.")
+                in_here = False
+                here_q = ""
+            else:
+                rest_lines.append("")
+    if in_here:
+        problems.append("here-string مفتوحة بدون إغلاق (انقص @' أو @\").")
+    text = "\n".join(rest_lines)
+    # فحص توازن الاقتباسات
+    i = 0
+    quote = None
+    while i < len(text):
+        ch = text[i]
+        if quote is None:
+            if ch == "#":
+                j = text.find("\n", i)
+                i = len(text) if j < 0 else j
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+        else:
+            if quote == '"' and ch == "`":
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                quote = None
+        i += 1
+    if quote is not None:
+        problems.append("علامات الاقتباس غير متوازنة (فيه اقتباس بدون إغلاق).")
+    # فحص توازن الأقواس
+    pairs = {"(": ")", "{": "}", "[": "]"}
+    closing = {v: k for k, v in pairs.items()}
+    stack = []
+    i = 0
+    quote = None
+    while i < len(text):
+        ch = text[i]
+        if quote is None:
+            if ch == "#":
+                j = text.find("\n", i)
+                i = len(text) if j < 0 else j
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+            elif ch in pairs:
+                stack.append(pairs[ch])
+            elif ch in closing:
+                if not stack or stack[-1] != ch:
+                    problems.append("الأقواس غير متوازنة.")
+                    stack = []
+                    break
+                stack.pop()
+        else:
+            if quote == '"' and ch == "`":
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                quote = None
+        i += 1
+    if stack and "الأقواس غير متوازنة." not in problems:
+        problems.append("الأقواس غير متوازنة.")
+    tail = text.rstrip()
+    if tail.endswith("|") or tail.endswith("&&") or tail.endswith("||"):
+        problems.append("الأمر ناقص بعد المعامل | أو &&.")
+    return problems
+
+
+def first_ps_error_line(text):
+    """أول سطر مفيد من خطأ PowerShell (بدون At line/CategoryInfo)."""
+    t = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", str(text or ""))
+    lines = [l.strip() for l in t.splitlines() if l.strip()]
+    for l in lines:
+        low = l.lower()
+        if low.startswith(("at line:", "at char:", "+", "~", "categoryinfo", "fullyqualifiederrorid",
+                           "positionmessage", "parentcontainserrorrecordexception")):
+            continue
+        l = re.sub(r"^(powershell(\.exe)?\s*:\s*)", "", l, flags=re.I).strip()
+        if not l:
+            continue
+        if re.match(r"^\+?\s*CategoryInfo", l, re.I):
+            continue
+        return l[:240]
+    return lines[0][:240] if lines else ""
+
+
+def ps_error_hint(err_line):
+    low = str(err_line or "").lower()
+    if "missing argument in parameter list" in low:
+        return ("فيه فاصلة أو قوس أو اقتباس ناقص؛ أعد كتابة الأمر بمسافات صحيحة بين المعاملات "
+                "(مثال: Get-ChildItem -Path . -Force).")
+    if "parsererror" in low or "unexpected token" in low or "terminator" in low or "missing closing" in low:
+        return "صيغة الأمر مكسورة (اقتباس أو قوس غير مغلق)؛ أبسط الأمر واستخدم اقتباسات مستقيمة فقط."
+    if "not recognized" in low or "commandnotfound" in low:
+        return "اسم الأمر أو البرنامج غير موجود؛ تأكد من الاسم أو استخدم مساره الكامل بين اقتباسين."
+    if "cannot find path" in low or "could not find" in low or "itemnotfound" in low:
+        return "المسار غلط أو غير موجود؛ تحقق من المسار وحط اقتباسات حوله إذا فيه مسافات."
+    if "cannot bind argument" in low or "parameter" in low:
+        return "معاملات الأمر غير مطابقة؛ راجع أسماء المعاملات وقيمها."
+    if "access" in low or "permission" in low or "denied" in low:
+        return "الأمر يحتاج صلاحية أعلى أو الملف مقفل؛ جرّب مسارًا مسموحًا أو تحقق من الصلاحية."
+    return "بسّط الأمر إلى أمر PowerShell صحيح واحد وتأكد من توازن الاقتباسات والأقواس."
+
+
+def _ps_error_reason_ar(err_line):
+    low = str(err_line or "").lower()
+    if "missing argument in parameter list" in low:
+        return "فيه معامل ناقص في الأمر."
+    if "not recognized" in low or "commandnotfound" in low:
+        return "الأمر أو البرنامج غير موجود."
+    if "parsererror" in low or "unexpected token" in low or "terminator" in low or "missing closing" in low:
+        return "صيغة الأمر غير صحيحة."
+    if "cannot find path" in low or "could not find" in low or "itemnotfound" in low:
+        return "المسار غير موجود."
+    if "access" in low or "permission" in low or "denied" in low:
+        return "ما فيه صلاحية كافية لتنفيذ الأمر."
+    return "رجع خطأ أثناء التنفيذ."
+
+
+def detect_failure(name, result):
+    """يكتشف فشل الأداة من نص ناتجها ويعيد (failed, reason, hint) لبطاقة الخطأ."""
+    text = str(result or "")
+    stripped = text.strip()
+    if not stripped:
+        return False, "", ""
+    first = stripped.splitlines()[0].strip()
+    hint = ""
+    if "اقتراح التصحيح للموديل:" in stripped:
+        try:
+            hint = stripped.split("اقتراح التصحيح للموديل:", 1)[1].strip().splitlines()[0].strip()
+        except Exception:
+            hint = ""
+    if stripped.startswith("فشل تشغيل الأداة") or first.startswith("تعذّر تنفيذ الأمر"):
+        reason = first
+        for line in stripped.splitlines()[1:]:
+            if line.strip().lower().startswith("خطأ powershell:"):
+                reason = "خطأ PowerShell: " + line.split(":", 1)[1].strip()
+                break
+        return True, reason[:240], hint
+    if name == "run_command" and re.search(
+            r"categoryinfo|fullyqualifiederrorid|\bparsererror\b|missing argument in parameter list|"
+            r"is not recognized as|commandnotfoundexception", stripped, re.I):
+        el = first_ps_error_line(stripped)
+        return True, el[:240], hint or ps_error_hint(el)
+    if re.match(r"^(تعذّر|فشل|ما قدرت|ما لقيت|خطأ)\b", first):
+        return True, first[:240], hint
+    return False, "", ""
+
+
 def _ps_quote(s):
     return "'" + str(s or "").replace("'", "''") + "'"
 
@@ -655,12 +888,14 @@ def _term_emit(emit, payload):
         pass
 
 
-def _run_ps(command, cwd=None, timeout=120, emit=None):
-    cmd_text = str(command or "")
+def _run_ps(command, cwd=None, timeout=120, emit=None, structured=False):
+    raw_cmd = str(command or "")
+    cmd_text = clean_powershell_command(raw_cmd)
     tid = uuid.uuid4().hex[:10]
     _term_emit(emit, {"type": "terminal", "phase": "start", "tid": tid,
                       "command": cmd_text, "cwd": cwd or ""})
     out_lines = []
+    err_lines = []
 
     def fail(message):
         _term_emit(emit, {"type": "terminal", "phase": "done", "tid": tid,
@@ -668,23 +903,40 @@ def _run_ps(command, cwd=None, timeout=120, emit=None):
                           "exit": None})
         return message
 
+    problems = validate_powershell_command(cmd_text)
+    if problems:
+        if structured:
+            msg = ("فشل تشغيل الأداة: أمر PowerShell غير صالح — %s\n"
+                   "خطأ PowerShell: %s\n"
+                   "اقتراح التصحيح للموديل: %s") % (
+                       problems[0], "؛ ".join(problems), ps_error_hint(" ".join(problems)))
+        else:
+            msg = "تعذّر تنفيذ الأمر: " + problems[0]
+        return fail(msg)
+
     try:
         proc = subprocess.Popen(
             ["powershell", "-NoProfile", "-Command", cmd_text],
             cwd=cwd or None, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", bufsize=1)
     except FileNotFoundError:
-        return fail("ما لقيت PowerShell على الجهاز.")
+        return fail("ما لقيت PowerShell على الجهاز." if not structured else
+                    "فشل تشغيل الأداة: ما لقيت PowerShell على الجهاز.\n"
+                    "خطأ PowerShell: powershell not found\n"
+                    "اقتراح التصحيح للموديل: تأكد من تثبيت PowerShell أو استخدم أداة أخرى.")
     except Exception as e:
-        return fail("ما قدرت أنفّذ الأمر: " + str(e))
+        return fail(("ما قدرت أنفّذ الأمر: " + str(e)) if not structured else
+                    "فشل تشغيل الأداة: ما قدرت أشغّل PowerShell.\n"
+                    "خطأ PowerShell: " + str(e)[:180] + "\n"
+                    "اقتراح التصحيح للموديل: تأكد من صحة الأمر وجرّب مرة ثانية.")
 
-    def reader(stream):
+    def reader(stream, sink):
         try:
             for line in iter(stream.readline, ""):
                 if not line:
                     break
                 text = line.rstrip("\r\n")
-                out_lines.append(text)
+                sink.append(text)
                 _term_emit(emit, {"type": "terminal", "phase": "line", "tid": tid, "text": text})
         except Exception:
             pass
@@ -694,8 +946,8 @@ def _run_ps(command, cwd=None, timeout=120, emit=None):
             except Exception:
                 pass
 
-    t_out = threading.Thread(target=reader, args=(proc.stdout,), daemon=True)
-    t_err = threading.Thread(target=reader, args=(proc.stderr,), daemon=True)
+    t_out = threading.Thread(target=reader, args=(proc.stdout, out_lines), daemon=True)
+    t_err = threading.Thread(target=reader, args=(proc.stderr, err_lines), daemon=True)
     t_out.start()
     t_err.start()
     exit_code = None
@@ -712,12 +964,36 @@ def _run_ps(command, cwd=None, timeout=120, emit=None):
     t_err.join(timeout=2)
     if timed_out:
         msg = "انتهى الوقت (%d ثانية) بدون ما يخلص الأمر." % timeout
+        if structured:
+            msg = ("فشل تشغيل الأداة: الأمر طال وما خلص خلال %d ثانية.\n"
+                   "خطأ PowerShell: timeout after %d seconds\n"
+                   "اقتراح التصحيح للموديل: بسّط الأمر أو زد المهلة.") % (timeout, timeout)
         _term_emit(emit, {"type": "terminal", "phase": "done", "tid": tid,
                           "command": cmd_text, "cwd": cwd or "", "output": msg,
                           "exit": None})
         return msg
-    text = "\n".join(out_lines).strip()
-    out = (text or "(بدون ناتج)")[:6000]
+    out_text = "\n".join(out_lines).strip()
+    err_text = "\n".join(err_lines).strip()
+    combined = "\n".join([x for x in (out_text, err_text) if x])
+    err_blob = err_text + "\n" + out_text
+    looks_failed = bool(re.search(
+        r"categoryinfo|fullyqualifiederrorid|\bparsererror\b|missing argument in parameter list|"
+        r"is not recognized as|commandnotfoundexception|cannot bind argument", err_blob, re.I))
+    failed = (exit_code not in (0, None)) or looks_failed
+    if failed and structured:
+        err_line = first_ps_error_line(err_text + "\n" + out_text) or "غير معروف"
+        reason_ar = _ps_error_reason_ar(err_line)
+        hint = ps_error_hint(err_line)
+        detail = combined[:1200] or "(بدون ناتج)"
+        msg = ("فشل تشغيل الأداة: أمر PowerShell ما اشتغل — %s\n"
+               "خطأ PowerShell: %s\n"
+               "اقتراح التصحيح للموديل: %s\n"
+               "الناتج: %s") % (reason_ar, err_line, hint, detail)
+        _term_emit(emit, {"type": "terminal", "phase": "done", "tid": tid,
+                          "command": cmd_text, "cwd": cwd or "", "output": msg,
+                          "exit": exit_code})
+        return msg
+    out = (combined or "(بدون ناتج)")[:6000]
     _term_emit(emit, {"type": "terminal", "phase": "done", "tid": tid,
                       "command": cmd_text, "cwd": cwd or "", "output": out,
                       "exit": exit_code})
@@ -1158,7 +1434,7 @@ def execute(name, a, ctx=None):
             return ("أنشأت مشروع «%s» في %s (%d ملفات: %s)."
                     % (plan["name"], folder, len(written), "، ".join(written)))
         if name == "run_command":
-            return _run_ps(str(a.get("command", "")), a.get("cwd"), emit=ctx.get("emit"))
+            return _run_ps(str(a.get("command", "")), a.get("cwd"), emit=ctx.get("emit"), structured=True)
         if name == "list_dir":
             path = a.get("path") or USER_HOME
             try:

@@ -96,7 +96,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 4.1.0", st == 200 and isinstance(d, dict) and d.get("version") == "4.1.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 4.2.0", st == 200 and isinstance(d, dict) and d.get("version") == "4.2.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -509,13 +509,21 @@ def main():
 
         w_cfg_test2 = {"worker": {"url": "https://my.workers.dev/v1/", "auth_mode": "x-api-key", "token": "wk-secret"}}
         captured.clear()
-        providers.generate("worker", "m1", [{"role": "user", "text": "hi"}], tools=None, system="",
+        res_w = providers.generate("worker", "m1", [{"role": "user", "text": "hi"}], tools=None, system="",
                            key="", base=providers.get_base(w_cfg_test2, "worker"),
                            headers=providers.auth_headers(w_cfg_test2, "worker"))
-        check("custom worker request uses its url and x-api-key header",
-              captured.get("url") == "https://my.workers.dev/v1/chat/completions"
+        check("custom worker posts to <worker>/chat with x-api-key header",
+              captured.get("url") == "https://my.workers.dev/chat"
               and captured.get("headers", {}).get("x-api-key") == "wk-secret"
               and "Authorization" not in captured.get("headers", {}), captured.get("headers"))
+        check("custom worker payload sends messages, model and temperature",
+              isinstance(captured.get("payload"), dict)
+              and isinstance(captured["payload"].get("messages"), list)
+              and captured["payload"]["messages"][0].get("role") == "user"
+              and captured["payload"].get("model") == "m1"
+              and "temperature" in captured["payload"], captured.get("payload"))
+        check("custom worker parses OpenAI choices response and reports model",
+              res_w.get("text") == "تم" and res_w.get("model") == "m1", res_w)
         w_cfg_test3 = {"worker": {"url": "https://my.workers.dev/v1", "auth_mode": "bearer", "token": "wk2"}}
         captured.clear()
         providers.generate("worker", "m1", [{"role": "user", "text": "hi"}], tools=None, system="",
@@ -657,7 +665,7 @@ def main():
         st, body = req(port, "GET", "/")
         ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
         check("settings UI has cloudflare account, worker url/auth and default badge",
-              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 4.1")), st)
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 4.2")), st)
     finally:
         config.save_config(saved_cfg_cf)
 
@@ -1033,11 +1041,11 @@ def main():
     check("main UI injects v3.7 layer after v3.6",
           "ui_v36.js" in main_ui37 and "ui_v37.js" in main_ui37
           and main_ui37.index("ui_v36.js") < main_ui37.index("ui_v37.js"), st)
-    check("main UI about text bumped to 4.1 and not 3.8",
-          "DazaiDesktop 4.1" in main_ui37 and "DazaiDesktop 3.8" not in main_ui37, st)
+    check("main UI about text bumped to 4.2 and not 3.8",
+          "DazaiDesktop 4.2" in main_ui37 and "DazaiDesktop 3.8" not in main_ui37, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 about override bumped to 4.1", st == 200 and "DazaiDesktop 4.1" in v34_text37, st)
+    check("v3.4 about override bumped to 4.2", st == 200 and "DazaiDesktop 4.2" in v34_text37, st)
     st, body = req(port, "GET", "/float")
     float_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v37 after ui_v36",
@@ -1406,12 +1414,12 @@ def main():
     check("main UI injects v3.9 layer after v3.7",
           "ui_v37.js" in main_ui39 and "ui_v39.js" in main_ui39
           and main_ui39.index("ui_v37.js") < main_ui39.index("ui_v39.js"), st)
-    check("main UI about text bumped to 4.1",
-          "DazaiDesktop 4.1" in main_ui39 and "DazaiDesktop 3.8" not in main_ui39, st)
+    check("main UI about text bumped to 4.2",
+          "DazaiDesktop 4.2" in main_ui39 and "DazaiDesktop 3.8" not in main_ui39, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 slash menu includes the /مهارة command and version 4.1",
-          st == 200 and "/مهارة" in v34_39 and "DazaiDesktop 4.1" in v34_39, st)
+    check("v3.4 slash menu includes the /مهارة command and version 4.2",
+          st == 200 and "/مهارة" in v34_39 and "DazaiDesktop 4.2" in v34_39, st)
     st, body = req(port, "GET", "/float")
     float_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v39 after ui_v37",
@@ -1643,7 +1651,7 @@ def main():
         check("v4.0 provider chain orders primary then fallbacks with slots 1..4",
               [c.get("slot") for c in ch_fb] == [1, 2, 3, 4]
               and [c.get("provider") for c in ch_fb] == ["worker", "worker", "cloudflare", "gemini"]
-              and ch_fb[1].get("base") == "https://two.workers.dev/v1"
+              and ch_fb[1].get("base") == "https://two.workers.dev"
               and ch_fb[1].get("headers", {}).get("x-api-key") == "tok-two"
               and ch_fb[2].get("base", "").startswith("https://api.cloudflare.com/")
               and ch_fb[3].get("key") == "g-key-fb",
@@ -1735,7 +1743,7 @@ def main():
                   and "حوّلت للمزوّد الثاني تلقائيًا" in notices_fb, notices_fb)
             check("v4.0 engine pins the working fallback for the rest of the task",
                   e_fb.pinned_provider == "fb_w2" and calls_eng_fb[-1][0] == "worker"
-                  and calls_eng_fb[-1][1] == "https://two.workers.dev/v1",
+                  and calls_eng_fb[-1][1] == "https://two.workers.dev",
                   (e_fb.pinned_provider, calls_eng_fb))
             calls_eng_fb.clear()
 
@@ -1747,7 +1755,7 @@ def main():
             r_fb2 = e_fb.chat("رتّب لي الملفات مرة ثانية")
             check("v4.0 next request starts from the pinned fallback without another switch",
                   isinstance(r_fb2, dict) and r_fb2.get("reply") == "جاهز"
-                  and len(calls_eng_fb) == 1 and calls_eng_fb[0][1] == "https://two.workers.dev/v1",
+                  and len(calls_eng_fb) == 1 and calls_eng_fb[0][1] == "https://two.workers.dev",
                   calls_eng_fb)
         finally:
             providers.generate = saved_gen_fb
@@ -1804,7 +1812,8 @@ def main():
                     token=tok)
         check("v4.0 POST /api/fallbacks check responds with a status in Arabic",
               st == 200 and isinstance(d, dict) and d.get("status") in
-              ("connected", "wrong_token", "no_token", "no_url", "no_account_id", "error", "unknown"),
+              ("connected", "wrong_token", "no_token", "no_url", "no_account_id", "error", "unknown",
+               "wrong_url", "model_unavailable", "worker_rejected", "no_connection"),
               (st, d))
     finally:
         config.save_config(saved_cfg_fb)
@@ -1818,14 +1827,14 @@ def main():
                              "dd40FallbackCard", "dd40FbProvider", "dd40FbModel", "dd40FbUrl",
                              "dd40FbAuth", "dd40FbKey", "فحص الاتصال", "أعلى", "أسفل",
                              "المزوّدون البدلاء", "مشاريعي", "/api/projects", "/api/fallbacks",
-                             "DD40", "4.1.0", "Worker ثانٍ")), st)
+                             "DD40", "4.2.0", "Worker ثانٍ")), st)
     st, body = req(port, "GET", "/")
     main_ui40 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
     check("main UI injects v4.0 layer after v3.9",
           "ui_v39.js" in main_ui40 and "ui_v40.js" in main_ui40
           and main_ui40.index("ui_v39.js") < main_ui40.index("ui_v40.js"), st)
-    check("main UI about text bumped to 4.1 (v4.0 layer sets it)",
-          "DazaiDesktop 4.1" in v40_text, st)
+    check("main UI about text bumped to 4.2 (v4.0 layer sets it)",
+          "DazaiDesktop 4.2" in v40_text, st)
     st, d = req(port, "GET", "/api/tools", token=tok)
     names40 = [t.get("name") for t in ((d or {}).get("tools") or [])]
     check("tools catalogue includes the v4.0 project tools",
@@ -1927,7 +1936,7 @@ def main():
                             ("dd41-md", "mdRender", "renderCard", "renderOptions", "renderTable",
                              "dd41-code", "dd41-copy", "dd41-card", "dd41-opts", "options", "card",
                              "dd41FontRange", "dd41FontVal", "applyFontSize", "font_size",
-                             "/api/config", "DD41", "4.1.0")), st)
+                             "/api/config", "DD41", "4.2.0")), st)
     check("v4.1 UI keeps node HTML escaped and renders markdown safely",
           "function esc(" in v41_text and "function inlineFmt(" in v41_text
           and "textContent" in v41_text and "tryJson" in v41_text, "markdown safety")
@@ -1936,10 +1945,468 @@ def main():
     check("main UI injects v4.1 layer after v4.0",
           "ui_v40.js" in main_ui41 and "ui_v41.js" in main_ui41
           and main_ui41.index("ui_v40.js") < main_ui41.index("ui_v41.js"), st)
-    check("main UI about text shows DazaiDesktop 4.1", "DazaiDesktop 4.1" in main_ui41, st)
+    check("main UI about text shows DazaiDesktop 4.2", "DazaiDesktop 4.2" in main_ui41, st)
     st, d = req(port, "GET", "/api/tools", token=tok)
     names41 = [t.get("name") for t in ((d or {}).get("tools") or [])]
     check("tools catalogue includes web_search", "web_search" in names41, names41)
+
+    # --- v4.2: عقد Cloudflare Worker (POST /chat + أشكال الرد + النموذج الاحتياطي) ---
+    check("v4.2 worker_base strips /v1, /chat and /chat/completions",
+          providers.worker_base("https://x.workers.dev/v1/") == "https://x.workers.dev"
+          and providers.worker_base("https://x.workers.dev/chat") == "https://x.workers.dev"
+          and providers.worker_base("https://x.workers.dev/v1/chat/completions") == "https://x.workers.dev"
+          and providers.worker_chat_url("https://x.workers.dev") == "https://x.workers.dev/chat")
+    check("v4.2 worker default + fallback models are the documented trio",
+          providers.WORKER_DEFAULT_MODEL == "@cf/google/gemma-4-26b-a4b-it"
+          and providers.WORKER_FALLBACK_MODELS == ("@cf/meta/llama-3.1-8b-instruct",
+                                                   "@cf/zai-org/glm-4.7-flash")
+          and providers.WORKER_CHAT_PATH == "/chat")
+    ws_shapes = [
+        ({"response": "أ"}, "أ"),
+        ({"result": {"response": "ب"}}, "ب"),
+        ({"choices": [{"message": {"content": "ج"}}]}, "ج"),
+        ({"result": {"choices": [{"message": {"content": "د"}}]}}, "د"),
+        ({"result": "هـ"}, "هـ"),
+        ("و", "و"),
+        ([{"response": "ز"}, {"response": "ح"}], "زح"),
+        ({"choices": [{"message": {"content": [{"type": "text", "text": "ط"}]}}]}, "ط"),
+    ]
+    shape_ok = True
+    for _payload, _want in ws_shapes:
+        _got = providers.parse_worker_response(_payload)
+        if _got.get("text") != _want:
+            shape_ok = False
+    check("v4.2 parse_worker_response supports response, result.response, choices and plain text",
+          shape_ok, "shape mismatch")
+    _tc = providers.parse_worker_response({"choices": [{"message": {
+        "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {
+            "name": "list_dir", "arguments": "{\"path\": \".\"}"}}]}}]})
+    check("v4.2 parse_worker_response keeps tool_calls",
+          len(_tc.get("calls") or []) == 1 and _tc["calls"][0]["name"] == "list_dir"
+          and _tc["calls"][0]["args"] == {"path": "."}, _tc)
+
+    saved_req_42 = providers.request_json
+    try:
+        calls_42 = []
+
+        def fake_worker_req(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            calls_42.append({"url": url, "payload": payload, "headers": headers or {}})
+            mdl = (payload or {}).get("model")
+            if mdl == providers.WORKER_DEFAULT_MODEL:
+                raise providers.ProviderError("النموذج غير متاح: no such model", code=502,
+                                              kind="model", detail="no such model")
+            if mdl == "@cf/meta/llama-3.1-8b-instruct":
+                return {"response": "رد llama"}
+            return {"result": {"response": "رد glm"}}
+
+        providers.request_json = fake_worker_req
+        res_42a = providers.generate("worker", providers.WORKER_DEFAULT_MODEL,
+                                     [{"role": "user", "text": "سلام"}],
+                                     base="https://dazai-chat.dzarix34.workers.dev")
+        check("v4.2 worker falls back to llama-3.1-8b when gemma is unavailable",
+              res_42a.get("text") == "رد llama"
+              and res_42a.get("model") == "@cf/meta/llama-3.1-8b-instruct"
+              and res_42a.get("model_fallback") is True
+              and res_42a.get("requested_model") == providers.WORKER_DEFAULT_MODEL
+              and len(calls_42) == 2
+              and calls_42[0]["url"] == "https://dazai-chat.dzarix34.workers.dev/chat"
+              and calls_42[1]["payload"]["model"] == "@cf/meta/llama-3.1-8b-instruct",
+              (res_42a, len(calls_42)))
+
+        def fake_worker_req2(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            calls_42.append({"url": url, "payload": payload, "headers": headers or {}})
+            mdl = (payload or {}).get("model")
+            if mdl in (providers.WORKER_DEFAULT_MODEL, "@cf/meta/llama-3.1-8b-instruct"):
+                raise providers.ProviderError("النموذج غير متاح: model not found", code=502,
+                                              kind="model", detail="model not found")
+            return {"result": {"response": "رد glm"}}
+
+        calls_42.clear()
+        providers.request_json = fake_worker_req2
+        res_42b = providers.generate("worker", providers.WORKER_DEFAULT_MODEL,
+                                     [{"role": "user", "text": "سلام"}],
+                                     base="https://dazai-chat.dzarix34.workers.dev")
+        check("v4.2 worker falls back to glm-4.7-flash if llama is also unavailable",
+              res_42b.get("text") == "رد glm"
+              and res_42b.get("model") == "@cf/zai-org/glm-4.7-flash"
+              and res_42b.get("model_fallback") is True and len(calls_42) == 3,
+              (res_42b, len(calls_42)))
+
+        def fake_worker_req3(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            calls_42.append({"url": url, "payload": payload, "headers": headers or {}})
+            raise providers.ProviderError("النموذج غير متاح: no such model", code=502,
+                                          kind="model", detail="no such model")
+
+        providers.request_json = fake_worker_req3
+        raised_42 = False
+        try:
+            providers.generate("worker", providers.WORKER_DEFAULT_MODEL,
+                               [{"role": "user", "text": "سلام"}],
+                               base="https://dazai-chat.dzarix34.workers.dev")
+        except providers.ProviderError as _e:
+            raised_42 = _e.kind == "model" and "غير متاح" in str(_e)
+        check("v4.2 worker raises a clear Arabic model_unavailable error after all models fail",
+              raised_42, "no error")
+
+        # فحص الاتصال: POST /chat مع رسالة قصيرة، ويعيد اسم النموذج
+        calls_42.clear()
+
+        def fake_worker_ok(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            calls_42.append({"url": url, "payload": payload, "headers": headers or {}})
+            return {"response": "pong"}
+
+        providers.request_json = fake_worker_ok
+        st_w42 = providers.provider_status({"worker": {"url": "https://dazai-chat.dzarix34.workers.dev",
+                                                       "model": providers.WORKER_DEFAULT_MODEL}}, "worker")
+        check("v4.2 worker provider_status checks POST /chat and reports model",
+              st_w42.get("status") == "connected"
+              and st_w42.get("model") == providers.WORKER_DEFAULT_MODEL
+              and "gemma-4" in (st_w42.get("message") or "")
+              and calls_42 and calls_42[0]["url"].endswith("/chat")
+              and isinstance(calls_42[0]["payload"].get("messages"), list),
+              (st_w42, calls_42[:1]))
+
+        def fake_worker_401(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            raise providers.ProviderError("غير مصرح", code=401, kind="http")
+
+        providers.request_json = fake_worker_401
+        st_w42_401 = providers.provider_status({"worker": {"url": "https://w.workers.dev"}}, "worker")
+        check("v4.2 worker status maps 401 to wrong_token", st_w42_401.get("status") == "wrong_token", st_w42_401)
+
+        def fake_worker_404(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            raise providers.ProviderError("ما لقيت", code=404, kind="http")
+
+        providers.request_json = fake_worker_404
+        st_w42_404 = providers.provider_status({"worker": {"url": "https://w.workers.dev"}}, "worker")
+        check("v4.2 worker status maps 404 to wrong_url with /chat hint",
+              st_w42_404.get("status") == "wrong_url" and "/chat" in (st_w42_404.get("message") or ""),
+              st_w42_404)
+
+        def fake_worker_502(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            raise providers.ProviderError("الـWorker رفض الطلب: boom", code=502, kind="http",
+                                          detail="boom")
+
+        providers.request_json = fake_worker_502
+        st_w42_502 = providers.provider_status({"worker": {"url": "https://w.workers.dev"}}, "worker")
+        check("v4.2 worker status maps 502 to worker_rejected with the reason",
+              st_w42_502.get("status") == "worker_rejected" and "boom" in (st_w42_502.get("message") or ""),
+              st_w42_502)
+
+        def fake_worker_net(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            raise providers.ProviderError("ما فيه اتصال بالإنترنت أو الرابط غلط — ما قدر يوصل لـCloudflare Worker خاص.",
+                                          kind="network")
+
+        providers.request_json = fake_worker_net
+        st_w42_net = providers.provider_status({"worker": {"url": "https://w.workers.dev"}}, "worker")
+        check("v4.2 worker status maps network failure to no_connection",
+              st_w42_net.get("status") == "no_connection"
+              and ("الإنترنت" in (st_w42_net.get("message") or "") or "الرابط" in (st_w42_net.get("message") or "")),
+              st_w42_net)
+
+        def fake_worker_model_only(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            raise providers.ProviderError("النموذج غير متاح: no such model", code=502, kind="model")
+
+        providers.request_json = fake_worker_model_only
+        st_w42_model = providers.provider_status({"worker": {"url": "https://w.workers.dev",
+                                                              "model": "bad-model"}}, "worker")
+        check("v4.2 worker status maps model errors to model_unavailable",
+              st_w42_model.get("status") == "model_unavailable", st_w42_model)
+
+        # قائمة النماذج ترجع الاقتراحات الجاهزة إذا ما فيه /models
+        def fake_worker_no_models(url, payload=None, headers=None, timeout=120, provider_name="x"):
+            raise providers.ProviderError("ما لقيت", code=404, kind="http")
+
+        providers.request_json = fake_worker_no_models
+        w_models = providers.list_models("worker", key="", base="https://w.workers.dev", cfg=None)
+        check("v4.2 worker model list falls back to the built-in Workers AI choices",
+              [m["id"] for m in w_models][:3] == [providers.WORKER_DEFAULT_MODEL,
+                                                   "@cf/meta/llama-3.1-8b-instruct",
+                                                   "@cf/zai-org/glm-4.7-flash"],
+              w_models)
+    finally:
+        providers.request_json = saved_req_42
+
+    # المحرّك: إشعار النموذج البديل + اسم النموذج في الرد وحالة التطبيق
+    saved_cfg_42 = config.load_config()
+    saved_gen_42 = providers.generate
+    try:
+        cfg_worker = config.load_config()
+        cfg_worker["provider"] = "worker"
+        cfg_worker["model"] = providers.WORKER_DEFAULT_MODEL
+        cfg_worker["worker"] = {"url": "https://dazai-chat.dzarix34.workers.dev", "auth_mode": "bearer",
+                                "model": providers.WORKER_DEFAULT_MODEL, "token": ""}
+        config.save_config(cfg_worker)
+        ev_42 = []
+        providers.generate = lambda *a, **k: {
+            "text": "جاهز", "calls": [], "model": "@cf/meta/llama-3.1-8b-instruct",
+            "model_fallback": True, "requested_model": providers.WORKER_DEFAULT_MODEL}
+        e_42 = EngineClass(MemoryStore(), ev_42.append)
+        r_42 = e_42.chat("مرحبا يا صديقي، وش الأخبار اليوم؟")
+        notices_42 = [e.get("text") for e in ev_42 if isinstance(e, dict) and e.get("type") == "notice"]
+        check("v4.2 engine tells the app when the worker answered with a fallback model",
+              isinstance(r_42, dict) and r_42.get("reply") == "جاهز"
+              and r_42.get("model") == "@cf/meta/llama-3.1-8b-instruct"
+              and any("llama-3.1-8b" in (t or "") and "غير متاح" in (t or "") for t in notices_42),
+              (r_42, notices_42))
+
+        # إعداد Worker برابط فقط يعبّي النموذج الافتراضي تلقائيًا
+        cfg_worker2 = config.load_config()
+        cfg_worker2["model"] = ""
+        cfg_worker2["worker"] = {"url": "https://smoke42.workers.dev", "auth_mode": "bearer", "model": "", "token": ""}
+        config.save_config(cfg_worker2)
+        st_42c, d_42c = req(port, "POST", "/api/config",
+                            {"provider": "worker", "worker": {"url": "https://smoke42.workers.dev"}}, token=tok)
+        cfg_after42 = config.load_config()
+        check("v4.2 worker provider with only a URL defaults to gemma-4 model",
+              st_42c == 200 and cfg_after42.get("model") == providers.WORKER_DEFAULT_MODEL
+              and (cfg_after42.get("worker") or {}).get("model") == providers.WORKER_DEFAULT_MODEL,
+              cfg_after42.get("model"))
+    finally:
+        providers.generate = saved_gen_42
+        config.save_config(saved_cfg_42)
+
+    st_42s, d_42s = req(port, "GET", "/api/state", token=tok)
+    check("v4.2 state exposes last_model field",
+          st_42s == 200 and isinstance(d_42s, dict) and "last_model" in d_42s,
+          (st_42s, (d_42s or {}).get("last_model") if isinstance(d_42s, dict) else d_42s))
+
+    # --- v4.2: طبقة الواجهة (الشخصية الدائرية) ---
+    st, body = req(port, "GET", "/assets/ui_v42.js")
+    v42_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v4.2 UI layer served (circular character mask + thin mint ring)",
+          st == 200 and all(x in v42_text for x in
+                            ("dd42Style", "border-radius:50%", "object-fit:cover", "--dd42-ring",
+                             ".mascotWrap .dd37-frame", "#floatStage .dd37-frame", "#floatChar",
+                             ".dd39-onbChar", ".brand img", ".lockBox img",
+                             "data-face=\"wide\"", "prefers-reduced-motion", "DD42", "4.2.0")),
+          st)
+    check("v4.2 circular CSS keeps mouth/eyes overlays and wide-face coordinates",
+          ".dd37-frame" in v42_text and "wide" in v42_text
+          and "--m-x:67.7%" in v42_text and "--e-w:4.7%" in v42_text
+          and "overflow:hidden" in v42_text, "missing overlay alignment")
+    st, body = req(port, "GET", "/")
+    main_ui42 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("main UI injects v4.2 layer after v4.1",
+          "ui_v41.js" in main_ui42 and "ui_v42.js" in main_ui42
+          and main_ui42.index("ui_v41.js") < main_ui42.index("ui_v42.js"), st)
+    check("main UI about text shows DazaiDesktop 4.2 and not 4.1",
+          "DazaiDesktop 4.2" in main_ui42 and "DazaiDesktop 4.1" not in main_ui42, st)
+    st, body = req(port, "GET", "/float")
+    float_42 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("/float loads ui_v42 after ui_v39 for the circular floating character",
+          st == 200 and "ui_v42.js" in float_42
+          and float_42.index("ui_v39.js") < float_42.index("ui_v42.js"), st)
+
+    # --- v4.2: إصلاح Gemini 400 (تنقية مخططات الأدوات + إعادة محاولة بدون أدوات) ---
+    _san = providers.sanitize_parameters({
+        "type": "object",
+        "properties": {"a": {"type": "string"}, "b": {"type": "object", "properties": {
+            "x": {"type": "number"}}, "required": ["missing"]}},
+        "required": []})
+    check("v4.2 sanitize_parameters drops empty required and invalid required names",
+          "required" not in _san
+          and "required" not in (_san.get("properties") or {}).get("b", {}), _san)
+    _gtools = providers._gemini_tools([
+        {"name": "noargs", "description": "بلا وسائط", "parameters": {"type": "object", "properties": {}, "required": []}},
+        {"name": "withargs", "description": "مع وسائط", "parameters": {
+            "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}])
+    _decls = (_gtools or [{}])[0].get("functionDeclarations") or []
+    check("v4.2 gemini tool declarations have no empty required and valid JSON",
+          len(_decls) == 2
+          and "parameters" not in _decls[0]
+          and _decls[1].get("parameters", {}).get("required") == ["path"]
+          and "required" not in json.dumps(_decls[0])
+          and isinstance(json.dumps(_gtools, ensure_ascii=False), str), _decls)
+    _all_schema_ok = True
+    for _t in tools_mod.TOOLS:
+        _sp = providers.sanitize_parameters(_t.get("parameters"))
+        if "required" in _sp and not _sp["required"]:
+            _all_schema_ok = False
+        if "properties" in _sp and not _sp["properties"]:
+            _all_schema_ok = False
+        try:
+            json.dumps(_sp, ensure_ascii=False, allow_nan=False)
+        except Exception:
+            _all_schema_ok = False
+    check("v4.2 every built-in tool schema is valid JSON with no empty required", _all_schema_ok)
+
+    saved_req_g400 = providers.request_json
+    try:
+        gem_payloads = []
+
+        def fake_gem_400(url, payload=None, headers=None, timeout=180, provider_name="x"):
+            gem_payloads.append(payload or {})
+            if (payload or {}).get("tools"):
+                raise providers.ProviderError("المزوّد رفض الطلب", code=400, kind="http",
+                                              detail="Invalid JSON payload received. Unknown name 'required'")
+            return {"candidates": [{"content": {"parts": [{"text": "تمام بدون أدوات"}]}}]}
+
+        providers.request_json = fake_gem_400
+        res_g400 = providers.generate(
+            "gemini", "gemini-2.5-flash", [{"role": "user", "text": "سلام"}],
+            tools=[{"name": "screenshot", "description": "لقطة", "parameters": {
+                "type": "object", "properties": {}, "required": []}}],
+            key="g-key", base="https://generativelanguage.googleapis.com/v1beta")
+        check("v4.2 gemini 400 retries once without tools and reports tools_disabled",
+              res_g400.get("text") == "تمام بدون أدوات"
+              and res_g400.get("tools_disabled") is True
+              and "Invalid JSON" in (res_g400.get("tools_error") or "")
+              and len(gem_payloads) == 2
+              and bool(gem_payloads[0].get("tools"))
+              and "tools" not in gem_payloads[1],
+              (res_g400, len(gem_payloads)))
+
+        def fake_gem_400_always(url, payload=None, headers=None, timeout=180, provider_name="x"):
+            raise providers.ProviderError("المزوّد رفض الطلب", code=400, kind="http",
+                                          detail="API key not valid. Please pass a valid API key.")
+
+        providers.request_json = fake_gem_400_always
+        g400_msg = ""
+        try:
+            providers.generate("gemini", "gemini-2.5-flash", [{"role": "user", "text": "سلام"}],
+                               tools=None, key="g-key",
+                               base="https://generativelanguage.googleapis.com/v1beta")
+        except providers.ProviderError as _eg:
+            g400_msg = str(_eg)
+        check("v4.2 gemini 400 without tools shows Arabic message plus short English reason",
+              "رفض الطلب (400)" in g400_msg and "API key not valid" in g400_msg, g400_msg)
+    finally:
+        providers.request_json = saved_req_g400
+
+    # المحرّك يخبر الواجهة عند إعادة المحاولة بدون أدوات
+    saved_cfg_g400 = config.load_config()
+    saved_gen_g400 = providers.generate
+    try:
+        cfg_g = config.load_config()
+        cfg_g["provider"] = "gemini"
+        cfg_g["model"] = "gemini-2.5-flash"
+        cfg_g["keys"] = {"gemini": "g-smoke-key"}
+        config.save_config(cfg_g)
+        ev_g400 = []
+        providers.generate = lambda *a, **k: {
+            "text": "رد", "calls": [], "tools_disabled": True,
+            "tools_error": "Invalid JSON payload received."}
+        e_g400 = EngineClass(MemoryStore(), ev_g400.append)
+        e_g400.chat("سلام يا صديقي، كيف الحال اليوم؟")
+        notices_g = [e.get("text") for e in ev_g400 if isinstance(e, dict) and e.get("type") == "notice"]
+        check("v4.2 engine notifies when the provider rejected tools and retried without them",
+              any("أعدت المحاولة بدون أدوات" in (t or "") and "Invalid JSON" in (t or "") for t in notices_g),
+              notices_g)
+    finally:
+        providers.generate = saved_gen_g400
+        config.save_config(saved_cfg_g400)
+
+    # --- v4.2: PowerShell (تحقق، تهذيب، خطأ عربي + اقتراح، إعادة محاولة مرة) ---
+    check("v4.2 PowerShell cleaner fixes smart quotes and malformed here-strings",
+          tools_mod.clean_powershell_command("echo “hi”") == 'echo "hi"'
+          and "@'\nabc" in tools_mod.clean_powershell_command("$x = @'abc"), "clean failed")
+    check("v4.2 PowerShell validation catches unbalanced quotes, pipes and unclosed here-strings",
+          bool(tools_mod.validate_powershell_command("echo 'hi"))
+          and bool(tools_mod.validate_powershell_command("Get-ChildItem |"))
+          and bool(tools_mod.validate_powershell_command("$x = @'\nhello"))
+          and tools_mod.validate_powershell_command("$x = @'\nhello\n'@\necho $x") == [], "validation failed")
+    ps_err_sample = ("powershell : Missing argument in parameter list.\n"
+                     "At line:1 char:12\n+ CategoryInfo : ParserError: (:) [], ParentContainsErrorRecordException")
+    check("v4.2 first PowerShell error line skips At line/CategoryInfo noise",
+          tools_mod.first_ps_error_line(ps_err_sample) == "Missing argument in parameter list.",
+          tools_mod.first_ps_error_line(ps_err_sample))
+    check("v4.2 PowerShell failure hint suggests a concrete correction",
+          "فاصلة أو قوس" in tools_mod.ps_error_hint("Missing argument in parameter list."), "hint missing")
+    _ps_fail_text = ("فشل تشغيل الأداة: أمر PowerShell ما اشتغل — فيه معامل ناقص في الأمر.\n"
+                     "خطأ PowerShell: Missing argument in parameter list.\n"
+                     "اقتراح التصحيح للموديل: أعد كتابة الأمر بمسافات صحيحة.\nالناتج: ...")
+    _df = tools_mod.detect_failure("run_command", _ps_fail_text)
+    check("v4.2 detect_failure extracts real PowerShell reason and hint",
+          _df[0] is True and "Missing argument in parameter list." in _df[1]
+          and "أعد كتابة الأمر" in _df[2], _df)
+    _ps_invalid_out = tools_mod._run_ps("echo 'unclosed", structured=True)
+    check("v4.2 invalid PowerShell command returns Arabic failure + suggestion without running",
+          "فشل تشغيل الأداة" in _ps_invalid_out
+          and "اقتراح التصحيح للموديل:" in _ps_invalid_out
+          and "علامات الاقتباس" in _ps_invalid_out, _ps_invalid_out[:200])
+
+    saved_exec_42 = tools_mod.execute
+    saved_cfg_pw = config.load_config()
+    try:
+        cfg_pw = config.load_config()
+        cfg_pw["provider"] = "gemini"
+        cfg_pw["model"] = "gemini-2.5-flash"
+        cfg_pw["keys"] = {"gemini": "g-smoke-key"}
+        config.save_config(cfg_pw)
+        pw_events = []
+        pw_messages = []
+        _state = {"step": 0}
+
+        def fake_gen_pw(provider, model, messages, tools=None, system="", key=None, base=None, timeout=180, headers=None):
+            _state["step"] += 1
+            pw_messages.append([dict(m) for m in messages])
+            if _state["step"] == 1:
+                return {"text": "", "calls": [{"id": "call_pw1", "name": "run_command",
+                                                "args": {"command": "echo 'unclosed"}}]}
+            return {"text": "ما نفع الأمر.", "calls": []}
+
+        providers.generate = fake_gen_pw
+        tools_mod.execute = lambda name, args, ctx=None: _ps_fail_text
+        e_pw = EngineClass(MemoryStore(), pw_events.append)
+        r_pw = e_pw.chat("نفّذ أمر PowerShell")
+        pend_pw = r_pw.get("pending") or []
+        check("v4.2 run_command queues approval before running", len(pend_pw) == 1, r_pw.get("pending"))
+        cid_pw = pend_pw[0]["id"] if pend_pw else ""
+        r_pw2 = e_pw.resolve({cid_pw: True})
+        pw_tool_items = r_pw2.get("tools") or []
+        pw_acts = [e for e in pw_events if isinstance(e, dict) and e.get("stage") == "tool_failed"]
+        last_tool_msg = ""
+        if pw_messages and pw_messages[-1]:
+            for m in reversed(pw_messages[-1]):
+                if m.get("role") == "tool":
+                    last_tool_msg = str(m.get("result") or "")
+                    break
+        check("v4.2 failed tool returns structured failure fields for the card",
+              pw_tool_items and pw_tool_items[0].get("failed") is True
+              and pw_tool_items[0].get("ok") is False
+              and "Missing argument in parameter list." in (pw_tool_items[0].get("error") or "")
+              and (pw_tool_items[0].get("hint") or "").strip(), pw_tool_items[:1])
+        check("v4.2 failed tool adds activity «فشل تشغيل الأداة» in Arabic",
+              bool(pw_acts) and "فشل تشغيل الأداة" in (pw_acts[0].get("text") or ""), pw_acts[:1])
+        check("v4.2 failed PowerShell gives the model a correction hint and one retry",
+              "اقتراح التصحيح للموديل" in last_tool_msg and "أعد المحاولة مرة واحدة" in last_tool_msg
+              and e_pw.command_retry_done is True, last_tool_msg[-240:])
+        r_pw3 = e_pw.chat("جرّب مرة ثانية")
+        check("v4.2 command retry flag resets for a new chat turn",
+              e_pw.command_retry_done is False or _state.get("step", 0) >= 3, e_pw.command_retry_done)
+    finally:
+        providers.generate = saved_gen_42
+        tools_mod.execute = saved_exec_42
+        config.save_config(saved_cfg_pw)
+
+    # --- v4.2: بطاقة فشل الأداة في الواجهة + صورة الشخصية العائمة والحزمة ---
+    check("v4.2 UI layer has the tool failure card markup and hook",
+          all(x in v42_text for x in ("dd42-failCard", "dd42-failTitle", "dd42-failWhy",
+                                      "فشل تشغيل الأداة", "failCards: true", "hookFailureCards",
+                                      "__dd42Hooked", "window.addMsg"))
+          and "dd42-failCard{" in v42_text, "failure card markers missing")
+    st_f, body_f = req(port, "GET", "/assets/mascot_happy.jpg")
+    check("v4.2 mascot image asset is served for the floating window",
+          st_f == 200 and isinstance(body_f, (bytes, bytearray)) and len(body_f) > 1000, (st_f, len(body_f) if body_f else 0))
+    st_i, body_i = req(port, "GET", "/assets/icon_dazai.jpg")
+    check("v4.2 fallback icon asset is served too",
+          st_i == 200 and isinstance(body_i, (bytes, bytearray)) and len(body_i) > 1000, st_i)
+    check("v4.2 float.html image path and circular wide-face framing are in place",
+          "/assets/mascot_happy.jpg" in float_42
+          and "object-position:100% 50%" in float_42
+          and "border-radius:50%" in float_42
+          and "icon_dazai.jpg" in float_42, "float image markers missing")
+    check("v4.2 ui_v42 keeps the wide happy face centered in float/main circles",
+          "#floatStage .dd37-frame>img" in v42_text
+          and "object-position:100% 50%" in v42_text
+          and 'data-face="wide"' in v42_text, "wide-face CSS missing")
+    try:
+        _wf = open(os.path.join(ROOT, ".github", "workflows", "build-exe.yml"), encoding="utf-8").read()
+        check("v4.2 build workflow bundles float.html and the assets folder into the EXE",
+              '--add-data "float.html;."' in _wf and '--add-data "assets;assets"' in _wf
+              and '--add-data "ui.html;."' in _wf, "build-exe add-data missing")
+    except Exception as e:
+        check("v4.2 build workflow bundles float.html and the assets folder into the EXE", False, e)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

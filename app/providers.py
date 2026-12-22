@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """مزوّدات الذكاء: قوائم النماذج، بناء الطلبات لكل مزوّد، ورسائل أخطاء عربية واضحة."""
 import json
+import re
 import socket
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -11,10 +13,11 @@ import uuid
 class ProviderError(Exception):
     """خطأ مفهوم بالعربية يظهر للمستخدم بدل رموز HTTP."""
 
-    def __init__(self, message, code=None, kind=None):
+    def __init__(self, message, code=None, kind=None, detail=None):
         Exception.__init__(self, message)
         self.code = code
         self.kind = kind
+        self.detail = detail or ""
 
 
 PROVIDERS = {
@@ -92,6 +95,14 @@ PROVIDERS = {
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai"
 CLOUDFLARE_DEFAULT_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 CLOUDFLARE_TRANSCRIBE_MODEL = "@cf/openai/whisper-large-v3-turbo"
+# عقد Cloudflare Worker الخاص: POST <worker>/chat، ويقبل عدة أشكال للرد.
+WORKER_CHAT_PATH = "/chat"
+WORKER_DEFAULT_MODEL = CLOUDFLARE_DEFAULT_MODEL
+WORKER_FALLBACK_MODELS = (
+    "@cf/meta/llama-3.1-8b-instruct",
+    "@cf/zai-org/glm-4.7-flash",
+)
+WORKER_MODEL_CHOICES = (WORKER_DEFAULT_MODEL,) + WORKER_FALLBACK_MODELS
 CLOUDFLARE_RECOMMENDED = (
     {"id": "@cf/google/gemma-4-26b-a4b-it", "name": "@cf/google/gemma-4-26b-a4b-it",
      "tools": True, "files": True, "note": "أدوات + صور، رخيص"},
@@ -153,10 +164,20 @@ def worker_configured(cfg):
 
 
 def worker_base(url):
+    """يطبّع رابط الـWorker: يشيل /chat أو /chat/completions أو /v1 الزائدة."""
     u = (url or "").strip().rstrip("/")
-    if u.endswith("/chat/completions"):
-        u = u[:-len("/chat/completions")].rstrip("/")
+    low = u.lower()
+    for suf in ("/chat/completions", "/chat"):
+        if low.endswith(suf):
+            u = u[:-len(suf)].rstrip("/")
+            break
+    if u.lower().endswith("/v1"):
+        u = u[:-3].rstrip("/")
     return u
+
+
+def worker_chat_url(url):
+    return worker_base(url) + WORKER_CHAT_PATH
 
 
 def default_provider(cfg):
@@ -212,18 +233,81 @@ def _is_chat_model(mid):
     return not any(part in low for part in SKIP_MODEL_PARTS)
 
 
-def _http_error_message(code, provider_name):
+MODEL_ERROR_HINTS = (
+    "not found", "no such", "not available", "unavailable", "not exist",
+    "does not exist", "no access", "not have access", "access to", "entitle",
+    "permission", "unsupported", "invalid model", "unknown model", "no model",
+    "not enabled", "not allowed", "not included", "does not support", "plan",
+)
+
+
+def _extract_error_text(payload):
+    """يستخرج نص الخطأ من رد JSON مهما كان شكله (error/message/errors/result)."""
+    if payload is None:
+        return ""
+    if isinstance(payload, str):
+        txt = payload.strip()
+        if not txt or txt.startswith("<"):
+            return ""
+        return txt[:300]
+    if isinstance(payload, dict):
+        for key in ("error", "message", "detail"):
+            v = payload.get(key)
+            if isinstance(v, str) and v.strip():
+                return v.strip()[:300]
+            if isinstance(v, dict):
+                t = _extract_error_text(v)
+                if t:
+                    return t
+        errs = payload.get("errors")
+        if isinstance(errs, list):
+            for item in errs:
+                t = _extract_error_text(item)
+                if t:
+                    return t
+        for key in ("response", "result"):
+            if isinstance(payload.get(key), (dict, list)):
+                t = _extract_error_text(payload[key])
+                if t:
+                    return t
+    if isinstance(payload, list):
+        for item in payload:
+            t = _extract_error_text(item)
+            if t:
+                return t
+    return ""
+
+
+def _looks_like_model_unavailable(text):
+    low = (text or "").lower()
+    if not low:
+        return False
+    for tok in ("no such model", "model not found", "model_not_found",
+                "model is not available", "model unavailable", "unknown model",
+                "invalid model", "ai.run failed", "no such model"):
+        if tok in low:
+            return True
+    if "model" in low and any(h in low for h in MODEL_ERROR_HINTS):
+        return True
+    if ("ai.run" in low or "ai_error" in low or "workers ai" in low):
+        return any(h in low for h in ("not available", "not found", "no such",
+                                      "access", "entitle", "5006", "3040"))
+    return False
+
+
+def _http_error_message(code, provider_name, detail=""):
+    d = (" — " + detail) if detail else ""
     if code in (401, 403):
-        return "مفتاح %s غير صحيح أو ما عنده صلاحية. تأكد من المفتاح في الإعدادات." % provider_name
+        return "مفتاح %s غير صحيح أو ما عنده صلاحية. تأكد من المفتاح في الإعدادات.%s" % (provider_name, d)
     if code == 404:
-        return "ما لقيت النموذج أو الرابط عند %s. تأكد من اسم النموذج، وللمزوّد الخاص تأكد من الرابط." % provider_name
+        return "ما لقيت النموذج أو الرابط عند %s. تأكد من اسم النموذج، وللمزوّد الخاص تأكد من الرابط.%s" % (provider_name, d)
     if code == 429:
-        return "%s رفض الطلب: تجاوزت الحد المسموح أو نفد الرصيد. جرّب بعد قليل أو نموذج ثاني." % provider_name
+        return "%s رفض الطلب: تجاوزت الحد المسموح أو نفد الرصيد. جرّب بعد قليل أو نموذج ثاني.%s" % (provider_name, d)
     if code == 400:
-        return "%s رفض الطلب. غالبًا اسم النموذج غلط أو الطلب فيه شي غير مدعوم." % provider_name
+        return "%s رفض الطلب. غالبًا اسم النموذج غلط أو الطلب فيه شي غير مدعوم.%s" % (provider_name, d)
     if 500 <= code < 600:
-        return "خدمة %s عليها ضغط الآن. جرّب بعد شوي." % provider_name
-    return "صار خطأ في الاتصال مع %s. جرّب مرة ثانية." % provider_name
+        return "خدمة %s رفضت الطلب (HTTP %d)%s. جرّب بعد شوي أو نموذج ثاني." % (provider_name, code, d)
+    return "صار خطأ في الاتصال مع %s (HTTP %d)%s. جرّب مرة ثانية." % (provider_name, code, d)
 
 
 def request_json(url, payload=None, headers=None, timeout=180, provider_name="المزوّد"):
@@ -242,14 +326,34 @@ def request_json(url, payload=None, headers=None, timeout=180, provider_name="ا
         except Exception:
             raise ProviderError("رد غير متوقع من %s: ما رجع بيانات مفهومة." % provider_name, kind="format")
     except urllib.error.HTTPError as e:
-        raise ProviderError(_http_error_message(e.code, provider_name), code=e.code, kind="http")
+        detail = ""
+        try:
+            raw_err = e.read().decode("utf-8", "ignore")
+            try:
+                detail = _extract_error_text(json.loads(raw_err))
+            except Exception:
+                detail = _extract_error_text(raw_err)
+        except Exception:
+            detail = ""
+        if detail and _looks_like_model_unavailable(detail):
+            raise ProviderError("النموذج غير متاح: %s" % detail, code=e.code, kind="model", detail=detail)
+        raise ProviderError(_http_error_message(e.code, provider_name, detail),
+                            code=e.code, kind="http", detail=detail)
     except urllib.error.URLError as e:
         reason = getattr(e, "reason", None)
         if isinstance(reason, socket.timeout) or isinstance(e, socket.timeout):
             raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name, kind="timeout")
         if isinstance(reason, ConnectionRefusedError):
-            raise ProviderError("ما قدرت أوصل لـ%s. إذا كان محليًا تأكد إنه شغّال، وإلا تأكد من الرابط." % provider_name, kind="network")
-        raise ProviderError("ما فيه اتصال بالإنترنت أو ما قدر يوصل لـ%s." % provider_name, kind="network")
+            raise ProviderError("الرابط غلط أو الخدمة ما شغّالة على %s." % provider_name, kind="network",
+                                detail="connection refused")
+        if isinstance(reason, ssl.SSLError):
+            raise ProviderError("تعذّر الاتصال الآمن بـ%s: الرابط غلط أو الشهادة غير صالحة." % provider_name,
+                                kind="network", detail="ssl error")
+        if isinstance(reason, socket.gaierror):
+            raise ProviderError("ما فيه اتصال بالإنترنت أو الرابط غلط — ما قدر يوصل لـ%s." % provider_name,
+                                kind="network", detail="dns")
+        raise ProviderError("ما فيه اتصال بالإنترنت أو ما قدر يوصل لـ%s." % provider_name, kind="network",
+                            detail=str(reason or ""))
     except (socket.timeout, TimeoutError):
         raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name, kind="timeout")
     except ProviderError:
@@ -369,6 +473,31 @@ def transcribe_audio(cfg, audio_bytes, mime="audio/wav", timeout=120):
     return str(text or "").strip()
 
 
+def _worker_status_from_error(e):
+    """يحوّل خطأ الـWorker إلى حالة عربية واضحة تبيّن السبب الحقيقي."""
+    kind = getattr(e, "kind", None)
+    code = getattr(e, "code", None)
+    if code in (401, 403):
+        return {"provider": "worker", "status": "wrong_token",
+                "message": "الـWorker رفض التوكن — كلمة السر أو التوكن غير صحيحة."}
+    if kind == "model":
+        return {"provider": "worker", "status": "model_unavailable", "message": str(e)}
+    if code in (404, 405):
+        return {"provider": "worker", "status": "wrong_url",
+                "message": "الرابط غلط — ما لقيت مسار /chat عند هذا الـWorker. حط رابط الـWorker الأساسي مثل https://name.workers.dev."}
+    if kind == "format":
+        return {"provider": "worker", "status": "worker_rejected",
+                "message": "رد الـWorker غير مفهوم — تأكد إنه يقبل POST /chat ويرجع JSON فيه response أو choices."}
+    if kind == "timeout":
+        return {"provider": "worker", "status": "no_connection",
+                "message": "الـWorker تأخر في الرد — تحقق من الإنترنت ومن صحة الرابط."}
+    if kind == "network":
+        return {"provider": "worker", "status": "no_connection", "message": str(e)}
+    if kind in ("worker_rejected", "http") or code:
+        return {"provider": "worker", "status": "worker_rejected", "message": str(e)}
+    return {"provider": "worker", "status": "error", "message": str(e)}
+
+
 def provider_status(cfg, provider):
     """حالة المزوّد بكلمات بسيطة: connected / wrong_token / no_account_id ..."""
     if provider == "cloudflare":
@@ -400,19 +529,22 @@ def provider_status(cfg, provider):
         if not w["url"]:
             return {"provider": "worker", "status": "no_url",
                     "message": "ما فيه رابط — اكتب رابط الـWorker أولًا."}
+        headers = auth_headers(cfg, "worker")
         try:
-            request_json(worker_base(w["url"]) + "/models", headers=auth_headers(cfg, "worker"),
-                         timeout=20, provider_name=name)
-            return {"provider": "worker", "status": "connected", "message": "متصل — الـWorker يرد."}
+            res = _call_worker(name, worker_base(w["url"]), w["token"],
+                               w["model"] or WORKER_DEFAULT_MODEL,
+                               [{"role": "user", "text": "ping"}], "", None, 20,
+                               extra_headers=headers or None)
+            used = res.get("model") or w["model"] or WORKER_DEFAULT_MODEL
+            msg = "متصل — الـWorker يرد (النموذج: %s)." % used
+            out = {"provider": "worker", "status": "connected", "message": msg, "model": used}
+            if res.get("model_fallback"):
+                out["model_fallback"] = True
+                msg += " استُخدم بدلًا من %s لأن الأول غير متاح." % (res.get("requested_model") or "")
+                out["message"] = msg
+            return out
         except ProviderError as e:
-            code = getattr(e, "code", None)
-            if code in (401, 403):
-                return {"provider": "worker", "status": "wrong_token",
-                        "message": "كلمة السر أو التوكن غير صحيحة."}
-            if code == 404:
-                return {"provider": "worker", "status": "connected",
-                        "message": "الـWorker موجود، لكن ما فيه قائمة نماذج — اكتب اسم النموذج يدويًا."}
-            return {"provider": "worker", "status": "error", "message": str(e)}
+            return _worker_status_from_error(e)
     if provider in ("gemini", "groq", "openrouter", "openai"):
         name = PROVIDERS.get(provider, {}).get("name", provider)
         key = get_key(cfg, provider)
@@ -477,7 +609,8 @@ def list_models(provider, key=None, base=None, cfg=None, account_id=None, auth_m
         raise ProviderError("المزوّد غير معروف.")
     name = p["name"]
     key = (key or "").strip()
-    base = (base if provider == "custom" else p.get("base")) or ""
+    raw_base = (base or "").strip()
+    base = (raw_base if provider in ("custom", "worker") else p.get("base")) or ""
     base = (base or "").strip().rstrip("/")
     if p.get("needs_base") and not base:
         raise ProviderError("اكتب رابط المزوّد الخاص أولًا (مثل https://example.com/v1).")
@@ -503,32 +636,44 @@ def list_models(provider, key=None, base=None, cfg=None, account_id=None, auth_m
         return (out_cf or [dict(m) for m in CLOUDFLARE_RECOMMENDED])[:400]
     if provider == "worker":
         w = worker_config(cfg) if cfg is not None else {
-            "url": base or "", "auth_mode": auth_mode or "bearer", "token": key or ""}
-        base_url = worker_base(base or w["url"])
+            "url": raw_base, "auth_mode": auth_mode or "bearer", "token": key or ""}
+        base_url = worker_base(base or raw_base or w["url"])
         if not base_url:
             raise ProviderError("اكتب رابط الـWorker أولًا.")
         headers = {}
-        tok = key or w["token"]
+        tok = key if key else w["token"]
         if tok:
             if w["auth_mode"] == "x-api-key":
                 headers["x-api-key"] = tok
             else:
                 headers["Authorization"] = "Bearer " + tok
+        out_w = []
         try:
-            d = request_json(base_url + "/models", headers=headers, timeout=25, provider_name=name)
+            d = request_json(base_url + "/models", headers=headers, timeout=20, provider_name=name)
+            items = d.get("data") if isinstance(d, dict) else None
+            if not items and isinstance(d, dict) and isinstance(d.get("result"), list):
+                items = d.get("result")
+            for m in items or []:
+                mid = m.get("id", "") if isinstance(m, dict) else ""
+                if not mid or not _is_chat_model(mid):
+                    continue
+                out_w.append({"id": mid, "name": m.get("name") or mid, "tools": True,
+                              "files": any(k in mid.lower() for k in ("vision", "vl", "image"))})
         except ProviderError as e:
             if getattr(e, "code", None) in (401, 403):
-                raise ProviderError("كلمة السر أو التوكن غير صحيحة.", code=e.code)
-            raise ProviderError("ما قدرت أجيب قائمة النماذج من الـWorker. اكتب اسم النموذج يدويًا تحت.")
-        out_w = []
-        for m in d.get("data", []) or []:
-            mid = m.get("id", "") if isinstance(m, dict) else ""
-            if not mid or not _is_chat_model(mid):
-                continue
-            out_w.append({"id": mid, "name": m.get("name") or mid, "tools": True,
-                          "files": any(k in mid.lower() for k in ("vision", "vl", "image"))})
-        out_w.sort(key=lambda x: x["id"])
-        return out_w[:400]
+                raise ProviderError("الـWorker رفض التوكن — كلمة السر أو التوكن غير صحيحة.", code=e.code)
+        if out_w:
+            out_w.sort(key=lambda x: x["id"])
+            return out_w[:400]
+        # الـWorker قد لا يعرض /models: نعرض النماذج المدعومة في Workers AI كاقتراحات جاهزة
+        fallback = []
+        for mid in WORKER_MODEL_CHOICES:
+            fallback.append({"id": mid, "name": mid, "tools": True,
+                             "files": any(k in mid.lower() for k in ("vision", "vl", "image", "gemma", "scout"))})
+        u = str(w.get("model") or "").strip() if isinstance(w, dict) else ""
+        if u and all(m["id"] != u for m in fallback):
+            fallback.insert(0, {"id": u, "name": u, "tools": True, "files": False})
+        return fallback
     if p["kind"] == "gemini":
         url = "%s/models?key=%s&pageSize=200" % (base, urllib.parse.quote(key))
         d = request_json(url, headers={}, timeout=40, provider_name=name)
@@ -580,6 +725,80 @@ def list_models(provider, key=None, base=None, cfg=None, account_id=None, auth_m
     return out[:400]
 
 
+VALID_SCHEMA_TYPES = ("object", "string", "number", "integer", "boolean", "array", "null")
+
+
+def _clean_schema_node(node, depth=0):
+    """ينقّي مخطط JSON: يشيل required الفاضي، ويحذف الحقول غير الصالحة، ويضمّن الخصائص المتداخلة."""
+    if not isinstance(node, dict) or depth > 8:
+        return {}
+    out = {}
+    t = node.get("type")
+    if isinstance(t, str) and t.lower() in VALID_SCHEMA_TYPES:
+        out["type"] = t.lower()
+    elif isinstance(t, list):
+        ts = [str(x).lower() for x in t if str(x).lower() in VALID_SCHEMA_TYPES and str(x).lower() != "null"]
+        if ts:
+            out["type"] = ts[0]
+    for key in ("description", "format", "enum", "minimum", "maximum", "minItems", "maxItems", "nullable"):
+        if key in node and node.get(key) not in (None, "", [], {}):
+            out[key] = node[key]
+    if isinstance(node.get("properties"), dict):
+        props = {}
+        for k, v in node["properties"].items():
+            if not isinstance(k, str) or not k:
+                continue
+            cleaned = _clean_schema_node(v, depth + 1) if isinstance(v, dict) else {"type": "string"}
+            if not cleaned.get("type"):
+                cleaned["type"] = "string"
+            props[k] = cleaned
+        if props:
+            out["properties"] = props
+    if "items" in node and isinstance(node["items"], dict):
+        it = _clean_schema_node(node["items"], depth + 1)
+        if it:
+            if not it.get("type"):
+                it["type"] = "string"
+            out["items"] = it
+    req = node.get("required")
+    if isinstance(req, list):
+        props = out.get("properties") or {}
+        req2 = []
+        for x in req:
+            if isinstance(x, str) and x and x not in req2:
+                if not props or x in props:
+                    req2.append(x)
+        if req2:
+            out["required"] = req2
+    if not out.get("type"):
+        if "properties" in out:
+            out["type"] = "object"
+        elif "items" in out:
+            out["type"] = "array"
+    return out
+
+
+def sanitize_parameters(params):
+    """مخطط آمن لكل المزوّدين: JSON صالح، بلا required فاضي، وبلا properties فاضية."""
+    if not isinstance(params, dict):
+        return {"type": "object", "properties": {}}
+    try:
+        cleaned = _clean_schema_node(params)
+    except Exception:
+        cleaned = {}
+    if not isinstance(cleaned, dict):
+        cleaned = {}
+    cleaned.setdefault("type", "object")
+    if cleaned.get("type") == "object" and not cleaned.get("properties"):
+        cleaned.pop("properties", None)
+        cleaned.pop("required", None)
+    try:
+        json.dumps(cleaned, ensure_ascii=False, allow_nan=False)
+    except Exception:
+        return {"type": "object", "properties": {}}
+    return cleaned
+
+
 def _upper_types(schema):
     if isinstance(schema, dict):
         out = {}
@@ -597,11 +816,11 @@ def _upper_types(schema):
 def _gemini_tools(tools):
     decls = []
     for t in tools or []:
-        decls.append({
-            "name": t["name"],
-            "description": t.get("description", ""),
-            "parameters": _upper_types(t.get("parameters") or {"type": "object", "properties": {}}),
-        })
+        params = sanitize_parameters(t.get("parameters"))
+        decl = {"name": t["name"], "description": t.get("description", "")}
+        if params.get("properties") or params.get("required"):
+            decl["parameters"] = _upper_types(params)
+        decls.append(decl)
     return [{"functionDeclarations": decls}] if decls else None
 
 
@@ -611,7 +830,7 @@ def _openai_tools(tools):
         "function": {
             "name": t["name"],
             "description": t.get("description", ""),
-            "parameters": t.get("parameters") or {"type": "object", "properties": {}},
+            "parameters": sanitize_parameters(t.get("parameters")),
         },
     } for t in (tools or [])]
 
@@ -620,7 +839,7 @@ def _anthropic_tools(tools):
     return [{
         "name": t["name"],
         "description": t.get("description", ""),
-        "input_schema": t.get("parameters") or {"type": "object", "properties": {}},
+        "input_schema": sanitize_parameters(t.get("parameters")),
     } for t in (tools or [])]
 
 
@@ -702,7 +921,7 @@ def _openai_content(m):
     return content
 
 
-def _call_openai(provider_name, base, key, model, messages, system, tools, timeout, extra_headers=None):
+def _openai_messages(messages, system):
     msgs = []
     if system:
         msgs.append({"role": "system", "content": system})
@@ -727,6 +946,180 @@ def _call_openai(provider_name, base, key, model, messages, system, tools, timeo
             msgs.append(entry)
         elif role == "tool":
             msgs.append({"role": "tool", "tool_call_id": m.get("call_id") or "", "content": str(m.get("result", ""))})
+    return msgs
+
+
+def _content_to_text(value):
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, list):
+        parts = []
+        for item in value:
+            if isinstance(item, dict):
+                if "text" in item or item.get("type") in ("text", "output_text"):
+                    parts.append(str(item.get("text") or item.get("content") or ""))
+                elif "response" in item:
+                    parts.append(_content_to_text(item.get("response")))
+                else:
+                    parts.append(_content_to_text(item))
+            else:
+                parts.append(_content_to_text(item))
+        return "".join(parts)
+    if isinstance(value, dict):
+        for key in ("content", "text", "output_text", "response", "result", "message", "output"):
+            if key in value:
+                t = _content_to_text(value.get(key))
+                if t:
+                    return t
+    return ""
+
+
+def _parse_calls(raw_calls):
+    calls = []
+    for tc in raw_calls or []:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
+        name = fn.get("name") or tc.get("name") or ""
+        if not name:
+            continue
+        if "arguments" in fn:
+            raw_args = fn.get("arguments")
+        elif "args" in tc:
+            raw_args = tc.get("args")
+        elif "input" in tc:
+            raw_args = tc.get("input")
+        else:
+            raw_args = {}
+        args = raw_args
+        if isinstance(raw_args, str):
+            try:
+                args = json.loads(raw_args or "{}")
+            except Exception:
+                args = {}
+        if not isinstance(args, dict):
+            args = {}
+        calls.append({"id": tc.get("id") or _new_id(), "name": str(name), "args": args})
+    return calls
+
+
+def parse_worker_response(d):
+    """يحوّل رد الـWorker إلى {"text","calls"} مهما كان شكله:
+    {response} أو {result:{response}} أو {choices:[{message:{content}}]} أو OpenAI داخل result، أو نص مباشر."""
+    if isinstance(d, str):
+        return {"text": d.strip(), "calls": []}
+    if isinstance(d, list):
+        texts = []
+        calls = []
+        for item in d:
+            sub = parse_worker_response(item)
+            texts.append(sub.get("text") or "")
+            calls.extend(sub.get("calls") or [])
+        return {"text": "".join(texts).strip(), "calls": calls}
+    if not isinstance(d, dict):
+        return {"text": "", "calls": []}
+    if d.get("success") is False:
+        err_txt = _extract_error_text(d) or "خطأ من الـWorker"
+        if _looks_like_model_unavailable(err_txt):
+            raise ProviderError("النموذج غير متاح: %s" % err_txt, kind="model", detail=err_txt)
+        raise ProviderError("الـWorker رفض الطلب: %s" % err_txt, kind="worker_rejected", detail=err_txt)
+    if d.get("error") and not (d.get("response") is not None or d.get("result") is not None
+                               or d.get("choices") is not None):
+        err_txt = _extract_error_text(d) or str(d.get("error"))
+        if _looks_like_model_unavailable(err_txt):
+            raise ProviderError("النموذج غير متاح: %s" % err_txt, kind="model", detail=err_txt)
+        raise ProviderError("الـWorker رفض الطلب: %s" % err_txt, kind="worker_rejected", detail=err_txt)
+    node = d
+    if isinstance(node.get("result"), dict) and node.get("choices") is None and "response" not in node:
+        node = node["result"]
+    choices = node.get("choices") if isinstance(node, dict) else None
+    if isinstance(choices, list) and choices:
+        first = choices[0] if isinstance(choices[0], dict) else {}
+        msg = first.get("message") if isinstance(first.get("message"), dict) else first
+        text = _content_to_text(msg.get("content") if isinstance(msg, dict) else "")
+        if not text and isinstance(first, dict):
+            text = _content_to_text(first.get("text") or first.get("response"))
+        calls = _parse_calls(msg.get("tool_calls") if isinstance(msg, dict) else None)
+        if not calls and isinstance(first, dict):
+            calls = _parse_calls(first.get("tool_calls"))
+        return {"text": (text or "").strip(), "calls": calls}
+    for key in ("response", "text", "content", "output_text", "output"):
+        if key in node:
+            text = _content_to_text(node.get(key))
+            calls = _parse_calls(node.get("tool_calls"))
+            return {"text": (text or "").strip(), "calls": calls}
+    if isinstance(node.get("result"), str):
+        return {"text": node["result"].strip(), "calls": []}
+    if isinstance(node.get("message"), (str, dict, list)):
+        text = _content_to_text(node.get("message"))
+        calls = _parse_calls(node.get("tool_calls"))
+        return {"text": (text or "").strip(), "calls": calls}
+    return {"text": "", "calls": []}
+
+
+def _call_worker(provider_name, base, key, model, messages, system, tools, timeout, extra_headers=None):
+    """يرسل POST <worker>/chat بصيغة {messages, model?, tools?, temperature?} ويقبل أشكال الرد المتعددة.
+    إذا رفض الـWorker النموذج (غير متاح على Workers AI) يجرّب النماذج الاحتياطية ويعيد اسم النموذج الذي رد."""
+    base_url = worker_base(base)
+    if not base_url:
+        raise ProviderError("حط رابط الـWorker في الإعدادات أولًا.", kind="config")
+    requested = (model or "").strip()
+    candidates = []
+    if requested:
+        candidates.append(requested)
+    else:
+        candidates.append(WORKER_DEFAULT_MODEL)
+    for m in WORKER_FALLBACK_MODELS:
+        if m not in candidates:
+            candidates.append(m)
+    msgs = _openai_messages(messages, system)
+    headers = dict(extra_headers or {})
+    if not headers and key:
+        headers["Authorization"] = "Bearer " + key
+    url = base_url + WORKER_CHAT_PATH
+    last_model_err = None
+    for idx, mdl in enumerate(candidates):
+        payload = {"messages": msgs, "model": mdl, "temperature": 0.35}
+        if tools:
+            payload["tools"] = _openai_tools(tools)
+        try:
+            d = request_json(url, payload, headers=headers, timeout=timeout, provider_name=provider_name)
+            parsed = parse_worker_response(d)
+        except ProviderError as e:
+            if getattr(e, "kind", None) == "model":
+                last_model_err = e
+                if idx < len(candidates) - 1:
+                    continue
+                raise ProviderError(
+                    "ما قدر الـWorker يشغّل أي نموذج متاح (%s): %s" % ("، ".join(candidates), str(e)),
+                    kind="model", code=getattr(e, "code", None),
+                    detail=getattr(e, "detail", "") or str(e))
+            raise
+        text = parsed.get("text") or ""
+        calls = parsed.get("calls") or []
+        if not text and not calls:
+            last_model_err = ProviderError("رد فارغ من الـWorker مع النموذج %s" % mdl, kind="model")
+            if idx < len(candidates) - 1:
+                continue
+            raise ProviderError("الـWorker رد برد فارغ — تأكد إنه يرجع JSON فيه response أو choices.",
+                                kind="format")
+        res = {"text": text, "calls": calls, "model": mdl}
+        base_model = requested or WORKER_DEFAULT_MODEL
+        if mdl != base_model:
+            res["model_fallback"] = True
+            res["requested_model"] = base_model
+        return res
+    if isinstance(last_model_err, ProviderError):
+        raise last_model_err
+    raise ProviderError("ما قدر الـWorker يرد.", kind="worker_rejected")
+
+
+def _call_openai(provider_name, base, key, model, messages, system, tools, timeout, extra_headers=None):
+    msgs = _openai_messages(messages, system)
     payload = {"model": model, "messages": msgs, "temperature": 0.35}
     if tools:
         payload["tools"] = _openai_tools(tools)
@@ -805,6 +1198,19 @@ def _call_anthropic(provider_name, base, key, model, messages, system, tools, ti
     return {"text": "".join(texts).strip(), "calls": calls}
 
 
+def _short_english_detail(text):
+    """يختصر نص خطأ المزوّد (عادةً إنجليزي) لسطر واحد صالح للعرض تحت الرسالة العربية."""
+    t = str(text or "")
+    try:
+        t = re.sub(r"<[^>]+>", " ", t)
+    except Exception:
+        pass
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t:
+        return ""
+    return t[:220] + ("…" if len(t) > 220 else "")
+
+
 def generate(provider, model, messages, tools=None, system="", key=None, base=None, timeout=180, headers=None):
     """يرسل للمزوّد ويعيد {"text": str, "calls": [...]} أو يرفع ProviderError."""
     p = PROVIDERS.get(provider)
@@ -812,7 +1218,7 @@ def generate(provider, model, messages, tools=None, system="", key=None, base=No
         raise ProviderError("المزوّد غير معروف.", kind="config")
     name = p["name"]
     model = (model or "").strip()
-    if not model:
+    if not model and provider != "worker":
         raise ProviderError("اختر نموذجًا أولًا من الإعدادات.", kind="config")
     key = (key or "").strip()
     if not p.get("optional_key") and not p.get("local") and not key:
@@ -830,13 +1236,41 @@ def generate(provider, model, messages, tools=None, system="", key=None, base=No
         raise ProviderError("حط رابط الـWorker في الإعدادات أولًا.", kind="config")
     if provider == "worker":
         base = worker_base(base)
-    if p["kind"] == "gemini":
-        return _call_gemini(name, base, key, model, messages, system, tools, timeout)
-    if p["kind"] == "anthropic":
-        return _call_anthropic(name, base, key, model, messages, system, tools, timeout)
+        return _call_worker(name, base, key, model, messages, system, tools, timeout, extra_headers=headers)
     if headers is None and key and provider not in ("worker",):
         headers = {"Authorization": "Bearer " + key}
-    return _call_openai(name, base, key, model, messages, system, tools, timeout, extra_headers=headers)
+
+    def _invoke(use_tools):
+        if p["kind"] == "gemini":
+            return _call_gemini(name, base, key, model, messages, system, use_tools, timeout)
+        if p["kind"] == "anthropic":
+            return _call_anthropic(name, base, key, model, messages, system, use_tools, timeout)
+        return _call_openai(name, base, key, model, messages, system, use_tools, timeout, extra_headers=headers)
+
+    try:
+        return _invoke(tools)
+    except ProviderError as e:
+        if getattr(e, "code", None) == 400:
+            detail = _short_english_detail(getattr(e, "detail", "") or str(e))
+            if tools:
+                try:
+                    res = _invoke(None)
+                except ProviderError as e2:
+                    if getattr(e2, "code", None) == 400:
+                        d2 = _short_english_detail(getattr(e2, "detail", "") or detail)
+                        raise ProviderError(
+                            "المزوّد رفض الطلب (400) حتى بدون أدوات — غالبًا الطلب أو النموذج غير مدعوم.%s" %
+                            (("\nالسبب: " + d2) if d2 else ""),
+                            code=400, kind="http", detail=getattr(e2, "detail", "") or detail)
+                    raise
+                res["tools_disabled"] = True
+                res["tools_error"] = detail
+                return res
+            raise ProviderError(
+                "المزوّد رفض الطلب (400) — غالبًا مخطط الأدوات أو حقل غير مدعوم.%s" %
+                (("\nالسبب: " + detail) if detail else ""),
+                code=400, kind="http", detail=getattr(e, "detail", "") or detail)
+        raise
 
 
 # ==================== سلسلة المزوّدين البدلاء (4.0) ====================
