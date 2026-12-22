@@ -92,7 +92,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 3.6.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.6.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 3.7.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.7.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -653,7 +653,7 @@ def main():
         st, body = req(port, "GET", "/")
         ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
         check("settings UI has cloudflare account, worker url/auth and default badge",
-              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.6")), st)
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.7")), st)
     finally:
         config.save_config(saved_cfg_cf)
 
@@ -672,8 +672,8 @@ def main():
           "missing wake details")
     st, body = req(port, "GET", "/float")
     float_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("/float page served with character, bubble, mute and ui_v36",
-          st == 200 and all(x in float_text for x in ("floatBubble", "floatChar", "floatMute", "floatOpen", "ui_v36.js")),
+    check("/float page served with character, bubble, mute, ui_v36 and ui_v37",
+          st == 200 and all(x in float_text for x in ("floatBubble", "floatChar", "floatMute", "floatOpen", "ui_v36.js", "ui_v37.js")),
           st)
     st, body = req(port, "GET", "/")
     main_ui = body if isinstance(body, str) else body.decode("utf-8", "ignore")
@@ -1004,6 +1004,41 @@ def main():
     proactive_mod.ST = proactive_mod._ProactiveState()
     st, d = req(port, "POST", "/api/proactive", {"id": "missing", "action": "dismiss"}, token=tok)
     check("POST /api/proactive dismiss unknown id is safe", st == 200 and d.get("ok") is False)
+
+    # --- v3.7: الشخصية الحيّة (حركة مع الكلام، فم متزامن، عينان، كتابة، نَودّة) ---
+    import re as _re37
+    st, body = req(port, "GET", "/assets/ui_v37.js")
+    v37_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("UI v3.7 layer served (living character animation synced to speech)",
+          st == 200 and all(x in v37_text for x in
+                            ("dd37-frame", "dd37-mouth", "dd37-eyes", "speaking", "typing", "nod",
+                             "squint", "prefers-reduced-motion", "DD37")), st)
+    check("v3.7 uses SpeechSynthesis boundary events and falls back to a text-length timer",
+          all(x in v37_text for x in ("speechSynthesis", "addEventListener('start'", "addEventListener('end'",
+                                      "estimateMs", "setTimeout(stopSpeaking", "startSpeaking")), "missing speech sync")
+    kf_tail = v37_text.split("@keyframes dd37Bob")[1].split("@media (prefers-reduced-motion")[0] if "@keyframes dd37Bob" in v37_text else ""
+    check("v3.7 animation keyframes use transform/opacity only (light on CPU)",
+          bool(kf_tail) and "transform:" in kf_tail and "opacity:" in kf_tail
+          and not any(x in kf_tail for x in ("left:", "top:", "width:", "height:", "margin", "box-shadow")), kf_tail[:120])
+    check("v3.7 speech cadence is 6-8 Hz and irregular",
+          all(x in v37_text for x in (".13s", ".15s", ".16s", "cad-a", "cad-b", "cad-c", "scaleY(.25)", "scaleY(1)")), "cadence")
+    check("v3.7 hooks floating character and voice command nod",
+          all(x in v37_text for x in ("IS_FLOAT", "floatBubble", "floatFrame", "voice_command", "floatChar")), "float wiring")
+    st, body = req(port, "GET", "/")
+    main_ui37 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("main UI injects v3.7 layer after v3.6",
+          "ui_v36.js" in main_ui37 and "ui_v37.js" in main_ui37
+          and main_ui37.index("ui_v36.js") < main_ui37.index("ui_v37.js"), st)
+    check("main UI about text bumped to 3.7 and not 3.6",
+          "DazaiDesktop 3.7" in main_ui37 and "DazaiDesktop 3.6" not in main_ui37, st)
+    st, body = req(port, "GET", "/assets/ui_v34.js")
+    v34_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v3.4 about override bumped to 3.7", st == 200 and "DazaiDesktop 3.7" in v34_text37, st)
+    st, body = req(port, "GET", "/float")
+    float_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("/float loads ui_v37 after ui_v36",
+          st == 200 and "ui_v36.js" in float_text37 and "ui_v37.js" in float_text37
+          and float_text37.index("ui_v36.js") < float_text37.index("ui_v37.js"), st)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

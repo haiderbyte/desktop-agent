@@ -23,7 +23,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -400,6 +400,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra_tag += '\n<script src="/assets/ui_v33.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v34.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v36.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v37.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
