@@ -17,13 +17,13 @@ from app import desktop
 from app import memory as memory_mod
 from app.browser import BROWSER
 from app.clipboard import start_clipboard_watcher
-from app.config import (ASSETS_DIR, CFG_DIR, UI_FILE, USER_HOME, asset_path, load_config,
-                        save_config)
+from app.config import (ASSETS_DIR, CFG_DIR, FLOAT_FILE, UI_FILE, USER_HOME, asset_path,
+                        load_config, save_config)
 from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.5.0"
+VERSION = "3.6.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -154,6 +154,34 @@ class AppContext:
         cfg = load_config()
         self.locked = bool((cfg.get("vault") or {}).get("enabled"))
         self.engine.locked_check = lambda: self.locked
+        self.window_action = None
+        self.float_window = False
+        self.tray = None
+
+    def toggle_mute(self, force=None):
+        """يكتم/يشغّل الاستماع للنداء (يا دزاي) ويحدّث الإعدادات."""
+        cfg = load_config()
+        before = bool(cfg.get("wake_muted"))
+        new = (not before) if force is None else bool(force)
+        if new != before:
+            cfg["wake_muted"] = new
+            save_config(cfg)
+            self.emit({"type": "mute_changed", "muted": new})
+            self.emit({"type": "notice",
+                       "text": "تم كتم الاستماع للنداء (Ctrl+Alt+M)" if new
+                               else "تم تشغيل الاستماع للنداء (Ctrl+Alt+M)"})
+        return new
+
+    def after_engine_result(self, res):
+        """يبثّ حالة الفقاعة العائمة بعد رد المحرّك: انتظار موافقة أو رد جاهز."""
+        if not isinstance(res, dict):
+            return
+        pend = res.get("pending") or []
+        if pend:
+            self.emit({"type": "approval_needed", "count": len(pend)})
+        elif res.get("reply"):
+            self.emit({"type": "reply_done", "reply": str(res.get("reply"))[:1500],
+                       "expression": res.get("expression") or "happy"})
 
     def emit(self, ev):
         with self.lock:
@@ -182,7 +210,7 @@ class AppContext:
                 try:
                     cfg = load_config()
                     if cfg.get("monitor", True) and not self.locked:
-                        monitor.check_and_suggest(self.emit)
+                        monitor.check_and_suggest(self.emit, cfg)
                 except Exception:
                     pass
 
@@ -203,6 +231,11 @@ class AppContext:
             self.emit({"type": "notice", "text": "تم الإيقاف فورًا (" + reason + ")"})
 
         desktop.start_stop_hotkey(hotkey_cb)
+
+        def mute_hotkey_cb(reason):
+            self.toggle_mute()
+
+        desktop.start_mute_hotkey(mute_hotkey_cb)
 
 
 APP = AppContext()
@@ -332,6 +365,9 @@ class Handler(BaseHTTPRequestHandler):
             "windows_user": os.environ.get("USERNAME", ""),
             "local": local_models.detect(),
             "has_icon": os.path.exists(asset_path("icon_dazai.jpg")),
+            "float_window": bool(getattr(APP, "float_window", False)),
+            "window_control": callable(getattr(APP, "window_action", None)),
+            "transcribe_ready": bool(providers.cloudflare_configured(cfg)),
         }
 
     # ---------------- GET ----------------
@@ -352,6 +388,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra_tag = '<script src="/assets/ui_extra.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v33.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v34.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v36.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
@@ -359,6 +396,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             except Exception:
                 return self._send(500, "الواجهة غير موجودة", "text/plain; charset=utf-8")
+        if path == "/float":
+            try:
+                with open(FLOAT_FILE, "rb") as f:
+                    page = f.read().decode("utf-8", "replace")
+                if "<head>" in page:
+                    page = page.replace("<head>", "<head>\n" + UI_BOOT_SCRIPT, 1)
+                return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            except Exception:
+                return self._send(404, "", "text/plain")
         if path.startswith("/assets/"):
             name = os.path.basename(path)
             fp = os.path.join(ASSETS_DIR, name)
@@ -452,13 +498,36 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/chat":
             res = APP.engine.chat(body.get("text") or "", body.get("files") or [],
                                   mode=body.get("mode") or "")
+            APP.after_engine_result(res)
             return self._json(res)
         if path == "/api/approve":
             res = APP.engine.resolve(body.get("decisions") or {})
+            APP.after_engine_result(res)
             return self._json(res)
         if path == "/api/quicktool":
             res = APP.engine.queue_tool(body.get("name") or "", body.get("args") or {})
+            APP.after_engine_result(res)
             return self._json(res)
+        if path == "/api/mute":
+            m = body.get("muted")
+            muted = APP.toggle_mute(True if m is True else (False if m is False else None))
+            return self._json({"ok": True, "muted": muted})
+        if path == "/api/window":
+            act = str(body.get("action") or "show")
+            fn = getattr(APP, "window_action", None)
+            if not callable(fn):
+                return self._json({"ok": False, "error": "التحكم بالنافذة متاح داخل نافذة التطبيق."})
+            try:
+                fn(act)
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)[:120]})
+            return self._json({"ok": True})
+        if path == "/api/voice_command":
+            txt = str(body.get("text") or "").strip()
+            if not txt:
+                return self._json({"error": "ما وصل أمر صوتي."}, 400)
+            APP.emit({"type": "voice_command", "text": txt[:2000]})
+            return self._json({"ok": True})
         if path == "/api/stop":
             return self._json(APP.engine.stop())
         if path == "/api/reset":
@@ -532,8 +601,10 @@ class Handler(BaseHTTPRequestHandler):
         cfg = load_config()
         before_cf = providers.cloudflare_configured(cfg)
         before_worker = providers.worker_configured(cfg)
+        before_muted = bool(cfg.get("wake_muted"))
         for k in ("provider", "model", "theme", "allow_mouse", "persona", "voice_reply",
-                  "monitor", "clipboard_watch", "macros"):
+                  "monitor", "clipboard_watch", "wake_word", "wake_muted", "downloads_watch",
+                  "tray", "macros"):
             if k in body:
                 cfg[k] = body[k]
         if "default_provider" in body:
@@ -610,6 +681,8 @@ class Handler(BaseHTTPRequestHandler):
             w["model"] = str(cfg.get("model")).strip()
             cfg["worker"] = w
         save_config(cfg)
+        if bool(cfg.get("wake_muted")) != before_muted:
+            APP.emit({"type": "mute_changed", "muted": bool(cfg.get("wake_muted"))})
         return self._json({"ok": True, "cfg": self._public_cfg(cfg),
                            "default_provider": providers.default_provider(cfg)})
 

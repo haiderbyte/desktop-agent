@@ -493,3 +493,28 @@ def start_stop_hotkey(callback):
                 time.sleep(1)
 
     threading.Thread(target=loop, daemon=True).start()
+
+
+def start_mute_hotkey(callback):
+    """Ctrl+Alt+M يكتم أو يشغّل الاستماع للنداء (يا دزاي)."""
+    if not IS_WIN:
+        return
+
+    def loop():
+        m_down = False
+        while True:
+            time.sleep(0.1)
+            try:
+                ctrl = user32.GetAsyncKeyState(0x11) & 0x8000
+                alt = user32.GetAsyncKeyState(0x12) & 0x8000
+                m = user32.GetAsyncKeyState(0x4D) & 0x8000
+                if ctrl and alt and m:
+                    if not m_down:
+                        m_down = True
+                        callback("اختصار الكتم Ctrl+Alt+M")
+                else:
+                    m_down = False
+            except Exception:
+                time.sleep(1)
+
+    threading.Thread(target=loop, daemon=True).start()

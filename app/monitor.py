@@ -136,7 +136,7 @@ def _new_suggestion(text, action, cooldown_key, seconds=600):
     return item
 
 
-def check_and_suggest(emit):
+def check_and_suggest(emit, cfg=None):
     """يفحص العتبات ويرسل اقتراحات (بدون تنفيذ أي شي)."""
     s = snapshot()
     out = []
@@ -173,6 +173,10 @@ def check_and_suggest(emit):
             emit({"type": "suggestion", "suggestion": it})
         except Exception:
             pass
+    try:
+        _check_downloads(emit, cfg)
+    except Exception:
+        pass
     return out
 
 
@@ -210,6 +214,58 @@ def _clean_temp():
     return "حذفت %d ملفًا مؤقتًا قديمًا وفرّت %.1f ميجا." % (removed, freed / (1024 * 1024))
 
 
+def downloads_dir():
+    """مجلد التنزيلات (دالة مستقلة عشان الاختبار يقدر يغيّرها)."""
+    return os.path.join(os.path.expanduser("~"), "Downloads")
+
+
+_DL = {"sig": None}
+
+
+def _downloads_files():
+    d = downloads_dir()
+    if not os.path.isdir(d):
+        return []
+    out = []
+    try:
+        for name in os.listdir(d):
+            p = os.path.join(d, name)
+            if os.path.isfile(p) and not name.lower().endswith((".crdownload", ".part", ".tmp")):
+                out.append(name)
+    except Exception:
+        return []
+    out.sort()
+    return out
+
+
+def _check_downloads(emit, cfg=None):
+    """يراقب التنزيلات: إذا تجمّع 3 ملفات أو أكثر يقترح الترتيب (بدون تنفيذ)."""
+    if cfg is None:
+        try:
+            from app.config import load_config
+            cfg = load_config()
+        except Exception:
+            cfg = {}
+    if cfg.get("downloads_watch") is False:
+        return None
+    files = _downloads_files()
+    sig = tuple(files)
+    if sig == _DL.get("sig"):
+        return None
+    _DL["sig"] = sig
+    if len(files) < 3:
+        return None
+    it = _new_suggestion(
+        "عندك %d ملفات في مجلد التنزيلات — تبغى أرتبها في مجلدات حسب النوع؟" % len(files),
+        "downloads", "downloads", 1800)
+    if it:
+        try:
+            emit({"type": "suggestion", "suggestion": it})
+        except Exception:
+            pass
+    return it
+
+
 def accept(sid):
     item = DATA.suggestions.pop(sid, None)
     if not item:
@@ -221,6 +277,13 @@ def accept(sid):
         return "أكثر البرامج استهلاكًا للمعالج:\n" + _top_processes("cpu")
     if action == "disk":
         return _clean_temp()
+    if action == "downloads":
+        _DL["sig"] = None
+        try:
+            from app import tools
+            return tools._organize_downloads(downloads_dir())
+        except Exception as e:
+            return "ما قدرت أرتب التنزيلات: " + str(e)
     return "تم."
 
 

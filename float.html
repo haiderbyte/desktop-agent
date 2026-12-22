@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DazaiDesktop</title>
+<style>
+:root{--bg:#07130e;--panel:#0d231a;--panel2:#0b1a13;--line:#1f4436;--ink:#e9f4ee;--muted:#8fb3a2;--accent:#58d7a5}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Tahoma,sans-serif;overflow:hidden;user-select:none}
+#floatApp{padding:8px;display:flex;flex-direction:column;align-items:center;gap:6px;position:relative}
+#floatStage{position:relative;width:104px;height:104px;display:flex;align-items:center;justify-content:center}
+#floatChar{width:96px;height:96px;object-fit:cover;border-radius:18px;border:1px solid var(--line);background:var(--panel2)}
+.dd36-ring{position:absolute;inset:-6px;border-radius:24px;border:2px solid var(--accent);opacity:0;pointer-events:none}
+.dd36-ring.on{animation:dd36Ring 1.2s ease-out infinite}
+@keyframes dd36Ring{0%{transform:scale(.94);opacity:.85}100%{transform:scale(1.12);opacity:0}}
+#floatBubble{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:7px 9px;font-size:12.5px;line-height:1.65;min-height:38px;width:100%;text-align:center;cursor:pointer;word-wrap:break-word;max-height:118px;overflow:auto}
+#floatBubble.thinking{border-color:#3d7f68}
+#floatBubble.done{border-color:var(--accent)}
+.dd36-dots{display:inline-flex;gap:3px;margin-left:4px;vertical-align:middle}
+.dd36-dots i{width:4px;height:4px;border-radius:50%;background:var(--accent);display:inline-block;animation:dd36Dot 1s infinite}
+.dd36-dots i:nth-child(2){animation-delay:.15s}
+.dd36-dots i:nth-child(3){animation-delay:.3s}
+@keyframes dd36Dot{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-4px);opacity:1}}
+.dd36-orb{width:11px;height:11px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#8ff5cf,#2b8f69);display:inline-block;margin-left:5px;animation:dd36Orb 1.6s ease-in-out infinite;vertical-align:middle}
+@keyframes dd36Orb{0%,100%{transform:scale(.85);opacity:.65}50%{transform:scale(1.15);opacity:1}}
+#floatRow{display:flex;gap:6px;width:100%}
+#floatRow button{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:6px 0;font-size:12px;cursor:pointer;font-family:inherit}
+#floatRow button:hover{border-color:var(--accent)}
+#floatRow button.muted{color:#f2a3a3;border-color:#7a3a3a}
+#floatStatus{font-size:10.5px;color:var(--muted);text-align:center;line-height:1.6}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<div id="floatApp">
+  <div id="floatStage">
+    <div class="dd36-ring" id="floatRing"></div>
+    <img id="floatChar" src="/assets/mascot_happy.jpg" alt="دزاي">
+  </div>
+  <div id="floatBubble" title="اضغط لفتح التطبيق">جاهز</div>
+  <div id="floatRow">
+    <button id="floatOpen" type="button">فتح</button>
+    <button id="floatMute" type="button">كتم الصوت</button>
+  </div>
+  <div id="floatStatus">النداء: جاري التجهيز…</div>
+</div>
+<script>window.__DAZAI_FLOAT__ = true;</script>
+<script src="/assets/ui_v36.js"></script>
+</body>
+</html>

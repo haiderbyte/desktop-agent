@@ -484,7 +484,7 @@
   // تحديث سطر «حول» لرقم النسخة
   var aboutEl = doc.getElementById('aboutText');
   if (aboutEl) {
-    aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 3.5');
+    aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 3.6');
   }
 
   // تهيئة أولية: الفكرة الثابتة والوضع الافتراضي

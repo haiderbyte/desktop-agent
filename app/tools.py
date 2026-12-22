@@ -161,6 +161,21 @@ TOOLS = [
         "description": "يعرض بطاقة ربط تطبيق خارجي داخل المحادثة (Gmail، Google Calendar، GitHub، Drive، Notion، Slack، Linear، Todoist، Telegram، سيرفر MCP) فيها خانة المفتاح وزر «اربط». استخدمها إذا احتاج المستخدم تطبيقًا غير مربوط أو طلب ربطه، بدل قول «ما أعرف أربط».",
         "parameters": _schema({"connector": S, "reason": S}, ["connector"]),
     },
+    {
+        "name": "winget",
+        "description": "تنزيل البرامج وتحديثها وحذفها عبر winget (مدير حزم ويندوز). action: install تثبيت برنامج، update تحديث برنامج أو كل البرامج، uninstall حذف تطبيق، list_upgrades عرض التحديثات المتوفرة، list البرامج المثبتة، search البحث. كل تثبيت أو تحديث أو حذف يُنفَّذ فقط بعد موافقة المستخدم في بطاقة الموافقة.",
+        "parameters": _schema({"action": S, "name": S, "id": S}, ["action"]),
+    },
+    {
+        "name": "close_app",
+        "description": "إغلاق برنامج أو نافذة مفتوحة على الجهاز بالاسم (بعد موافقة المستخدم). استخدمها لما يقول «اقفل/أغلق برنامج كذا».",
+        "parameters": _schema({"name": S, "force": B}, ["name"]),
+    },
+    {
+        "name": "day_brief",
+        "description": "يجمع مواعيد التقويم القادمة من Google Calendar والبريد غير المقروء من Gmail (إذا كانا مربوطين في قسم الربط) لتلخيص اليوم بالصوت أو بالكتابة. لا يحتاج أي إدخال.",
+        "parameters": _schema({}),
+    },
 ]
 
 # جدول البيانات الوصفية الوحيد لكل أداة: الاسم العربي، الشارة، والوصف القصير.
@@ -322,6 +337,24 @@ TOOL_META = {
         "description": "يعرض داخل المحادثة بطاقة ربط لتطبيق خارجي فيها خانة المفتاح وزر «اربط»، بدون أي تنفيذ بدون موافقتك.",
         "short": "بطاقة ربط تطبيق في المحادثة",
     },
+    "winget": {
+        "name": "إدارة البرامج (winget)",
+        "badge": "تتطلب موافقة",
+        "description": "يحمّل البرامج ويحدّثها ويحذف التطبيقات عبر winget على ويندوز، وكل تثبيت أو تحديث أو حذف يمر ببطاقة الموافقة (موافق/رفض).",
+        "short": "تنزيل وتحديث وحذف البرامج",
+    },
+    "close_app": {
+        "name": "إغلاق برنامج",
+        "badge": "تتطلب موافقة",
+        "description": "يغلق نافذة برنامج مفتوح على جهازك بالاسم بعد موافقتك.",
+        "short": "إغلاق نافذة برنامج",
+    },
+    "day_brief": {
+        "name": "تلخيص اليوم",
+        "badge": "قراءة فقط",
+        "description": "يجمع مواعيدك القادمة من Google Calendar والبريد غير المقروء من Gmail (المربوطين) لتلخيص يومك.",
+        "short": "مواعيدك وبريدك لتلخيص اليوم",
+    },
 }
 
 
@@ -329,6 +362,7 @@ DESTRUCTIVE_TOOLS = {
     "run_command", "write_file", "organize_downloads", "draw_overlay", "draw_art",
     "move_mouse", "mouse_click", "type_text", "press_key", "open_url", "open_app",
     "browser", "clipboard", "pdf", "local_model", "run_macro", "remember_fact",
+    "winget", "close_app",
 }
 
 
@@ -461,6 +495,23 @@ def preview(name, a):
     if name == "suggest_connect":
         cid = _resolve_connector_id(a.get("connector") or a.get("app") or "")
         return "عرض بطاقة ربط تطبيق في المحادثة" + ((": " + cid) if cid else "")
+    if name == "winget":
+        act = str(a.get("action") or "").strip().lower()
+        labels = {
+            "install": "تثبيت برنامج عبر winget", "add": "تثبيت برنامج عبر winget",
+            "update": "تحديث برنامج عبر winget", "upgrade": "تحديث برنامج عبر winget",
+            "uninstall": "حذف تطبيق عبر winget", "remove": "حذف تطبيق عبر winget",
+            "list_upgrades": "عرض تحديثات winget المتوفرة", "upgrades": "عرض تحديثات winget المتوفرة",
+            "outdated": "عرض تحديثات winget المتوفرة", "list": "عرض البرامج المثبتة",
+            "search": "البحث في winget",
+        }
+        label = labels.get(act, "أمر winget")
+        target = str(a.get("id") or a.get("name") or "").strip()
+        return label + ((": " + target) if target else "") + "\n" + _winget_command(a)
+    if name == "close_app":
+        return "إغلاق البرنامج: %s%s" % (str(a.get("name", "")), " (بالقوة)" if a.get("force") else "")
+    if name == "day_brief":
+        return "تلخيص اليوم من التقويم والبريد المربوطين"
     try:
         from app import connectors
         if connectors.is_tool(name):
@@ -468,6 +519,10 @@ def preview(name, a):
     except Exception:
         pass
     return name + " " + json.dumps(a, ensure_ascii=False)[:200]
+
+
+def _ps_quote(s):
+    return "'" + str(s or "").replace("'", "''") + "'"
 
 
 def _term_emit(emit, payload):
@@ -617,8 +672,8 @@ def _search_files(query, folder=None):
     return "\n".join(lines) if lines else "ما لقيت ملفات تطابق: " + query
 
 
-def _organize_downloads():
-    downloads = os.path.join(USER_HOME, "Downloads")
+def _organize_downloads(downloads=None):
+    downloads = downloads or os.path.join(USER_HOME, "Downloads")
     if not os.path.isdir(downloads):
         return "ما لقيت مجلد التنزيلات."
     groups = {
@@ -708,6 +763,128 @@ def _resolve_connector_id(value):
         if key in v:
             return cid
     return ""
+
+
+def _winget_command(a):
+    """يبني أمر winget من الوسائط (بدون تنفيذ)."""
+    a = a or {}
+    act = str(a.get("action") or "").strip().lower()
+    name = str(a.get("name") or "").strip()
+    wid = str(a.get("id") or "").strip()
+    target = ""
+    if wid:
+        target = "--id " + _ps_quote(wid) + " -e"
+    elif name:
+        target = "--name " + _ps_quote(name) + " -e"
+    common = "--accept-package-agreements --accept-source-agreements"
+    if act in ("install", "add"):
+        return "winget install %s %s" % (target, common)
+    if act in ("update", "upgrade"):
+        if target:
+            return "winget upgrade %s %s" % (target, common)
+        return "winget upgrade --all %s --silent" % common
+    if act in ("uninstall", "remove"):
+        return "winget uninstall %s %s" % (target, common)
+    if act in ("list_upgrades", "upgrades", "outdated"):
+        return "winget upgrade --include-unknown --accept-source-agreements"
+    if act == "list":
+        return "winget list"
+    if act == "search":
+        q = name or wid
+        return "winget search %s --source winget --accept-source-agreements" % _ps_quote(q)
+    return "winget " + act
+
+
+def _winget(a, emit=None):
+    act = str((a or {}).get("action") or "").strip().lower()
+    if act not in ("install", "add", "update", "upgrade", "uninstall", "remove",
+                   "list_upgrades", "upgrades", "outdated", "list", "search"):
+        return "إجراء winget غير معروف. المتاح: install أو update أو uninstall أو list_upgrades أو list أو search."
+    name = str((a or {}).get("name") or "").strip()
+    wid = str((a or {}).get("id") or "").strip()
+    if act in ("install", "add", "uninstall", "remove") and not name and not wid:
+        return "اكتب اسم البرنامج أو معرّفه."
+    if act == "search" and not name and not wid:
+        return "اكتب كلمة للبحث في winget."
+    inner = _winget_command(a)
+    cmd = ("if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { 'WINGET_MISSING' } "
+           "else { " + inner + " 2>&1 | Out-String }")
+    timeout = 600 if act in ("install", "add", "update", "upgrade", "uninstall", "remove") else 120
+    out = _run_ps(cmd, timeout=timeout, emit=emit)
+    if out.strip() == "WINGET_MISSING" or "WINGET_MISSING" in out:
+        return "ما لقيت winget على الجهاز. winget يجي مع تطبيق «مثبّت التطبيقات» (App Installer) في ويندوز 10/11."
+    headers = {
+        "install": "نتيجة التثبيت عبر winget:", "add": "نتيجة التثبيت عبر winget:",
+        "update": "نتيجة التحديث عبر winget:", "upgrade": "نتيجة التحديث عبر winget:",
+        "uninstall": "نتيجة الحذف عبر winget:", "remove": "نتيجة الحذف عبر winget:",
+        "list_upgrades": "التحديثات المتوفرة:", "upgrades": "التحديثات المتوفرة:",
+        "outdated": "التحديثات المتوفرة:", "list": "البرامج المثبتة:",
+        "search": "نتائج البحث في winget:",
+    }
+    return headers.get(act, "نتيجة winget:") + "\n" + out[:4000]
+
+
+def _close_app_ps(name, force=False):
+    """أمر PowerShell يغلق نوافذ عملية بالاسم (CloseMainWindow أولًا ثم Kill عند force)."""
+    ps = (
+        "$n=%s;"
+        "$p=Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and "
+        "($_.ProcessName -ieq $n -or $_.ProcessName -like ('*'+$n+'*') -or $_.MainWindowTitle -like ('*'+$n+'*')) };"
+        "if (-not $p) { 'NOT_FOUND' } else {"
+        "$c=@($p).Count;"
+        "$p | ForEach-Object { try { [void]$_.CloseMainWindow() } catch {} };"
+        "Start-Sleep -Milliseconds 900;"
+        "$still=@($p | Where-Object { -not $_.HasExited });"
+        "if ($still.Count -gt 0 -and %s) { $still | ForEach-Object { try { $_.Kill() } catch {} } };"
+        "'CLOSED:'+$c }"
+    ) % (_ps_quote(name), "1" if force else "0")
+    return ps
+
+
+def _emit_connect_card(cid, reason, emit):
+    if not emit:
+        return
+    try:
+        from app import connectors
+        cat = connectors.catalog(load_config())
+        entry = next((c for c in cat if c.get("id") == cid), None)
+        if entry:
+            emit({"type": "connect_suggest", "connector": cid, "name": entry["name"],
+                  "letter": entry["letter"], "color": entry["color"],
+                  "description": entry["description"], "fields": entry.get("fields") or [],
+                  "tools": entry.get("tools") or [], "reason": str(reason or "")[:200]})
+    except Exception:
+        pass
+
+
+def _day_brief(ctx=None):
+    """يجمع تقويم Google والبريد غير المقروء من Gmail إذا كانا مربوطين."""
+    from app import connectors
+    cfg = load_config()
+    conns = cfg.get("connectors") or {}
+    has_g = bool((conns.get("gmail") or {}).get("token"))
+    has_c = bool((conns.get("google_calendar") or {}).get("token"))
+    emit = (ctx or {}).get("emit")
+    if not has_g and not has_c:
+        _emit_connect_card("google_calendar", "عشان ألخص مواعيدك ويومك", emit)
+        return "ما فيه بريد Gmail ولا تقويم Google مربوط. اربط Gmail أو Google Calendar من قسم «الربط» (أو من بطاقة الربط في المحادثة) وألخّص لك يومك."
+    parts = []
+    if has_c:
+        try:
+            parts.append("[مواعيد التقويم]\n" + str(connectors.execute("gcal_list_events", {"max_results": 10})))
+        except Exception as e:
+            parts.append("[مواعيد التقويم] تعذّر قراءة التقويم: " + str(e)[:160])
+    else:
+        parts.append("[مواعيد التقويم] Google Calendar غير مربوط.")
+    if has_g:
+        try:
+            parts.append("[البريد غير المقروء]\n" + str(connectors.execute(
+                "gmail_list_messages", {"query": "is:unread newer_than:1d", "max_results": 8})))
+        except Exception as e:
+            parts.append("[البريد غير المقروء] تعذّر قراءة البريد: " + str(e)[:160])
+    else:
+        parts.append("[البريد غير المقروء] Gmail غير مربوط.")
+    return "\n\n".join(parts)
 
 
 def execute(name, a, ctx=None):
@@ -878,6 +1055,27 @@ def execute(name, a, ctx=None):
                       "description": entry["description"], "fields": entry.get("fields") or [],
                       "tools": entry.get("tools") or [], "reason": str(a.get("reason") or "")[:200]})
             return "عرضت بطاقة ربط %s في المحادثة." % entry["name"]
+        if name == "winget":
+            return _winget(a, emit=ctx.get("emit"))
+        if name == "close_app":
+            nm = str(a.get("name") or "").strip()
+            if not nm:
+                return "اكتب اسم البرنامج اللي تبغى تقفله."
+            out = _run_ps(_close_app_ps(nm, bool(a.get("force"))), timeout=60, emit=ctx.get("emit"))
+            if "NOT_FOUND" in out:
+                return "ما لقيت برنامج مفتوح اسمه: " + nm
+            if "CLOSED:" in out:
+                tail = out.split("CLOSED:")[-1].strip().split()
+                cnt = tail[0] if tail else "1"
+                try:
+                    n_int = int(cnt)
+                except Exception:
+                    n_int = 1
+                extra = " (لو ما قفل من أول مرة جرّب بالقوة)" if not a.get("force") else ""
+                return "أغلقت %d نافذة لـ%s.%s" % (n_int, nm, extra)
+            return "نتيجة إغلاق %s:\n%s" % (nm, out[:800])
+        if name == "day_brief":
+            return _day_brief(ctx)
         try:
             from app import connectors
             if connectors.is_tool(name):

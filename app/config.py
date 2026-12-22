@@ -25,6 +25,7 @@ CFG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP
 CFG_FILE = os.path.join(CFG_DIR, "config.json")
 SECRETS_FILE = os.path.join(CFG_DIR, "secrets.enc")
 UI_FILE = os.path.join(HERE, "ui.html")
+FLOAT_FILE = os.path.join(HERE, "float.html")
 ASSETS_DIR = os.path.join(HERE, "assets")
 USER_HOME = os.path.expanduser("~")
 
@@ -46,6 +47,10 @@ DEFAULT_CONFIG = {
     "telegram": {"enabled": False, "token": "", "chat_id": ""},
     "monitor": True,
     "clipboard_watch": True,
+    "wake_word": True,
+    "wake_muted": False,
+    "downloads_watch": True,
+    "tray": True,
     "macros": [],
     "connectors": {},
 }

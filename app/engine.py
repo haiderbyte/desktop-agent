@@ -24,6 +24,12 @@ SYSTEM_PROMPT = (
     "إذا احتاج طلب المستخدم تطبيقًا غير مربوط أو قال «اربط مع Gmail» فلا تقل «ما أعرف أربط»؛ استخدم أداة suggest_connect "
     "لتظهر له بطاقة ربط داخل المحادثة فيها خانة المفتاح وزر «اربط». بعد الربط تظهر أدوات التطبيق مثل gmail_list_messages وتُستدعى بعد موافقة المستخدم.\n"
     "- الرسم: استخدم draw_art لرسمة بالفأرة داخل الرسام (subject: dog/cat/rabbit/lion/house/flower/star/tree/car/face أو polylines حرة من 0 إلى 1)، وبعدها يمكنك قراءة الشاشة بـ read_screen للتأكد.\n"
+    "- الصوت والنداء: المستخدم قد يكلّمك بصوته بعد «يا دزاي»؛ ردودك القصيرة والواضحة تُنطق بصوت، فخلّها مختصرة ومباشرة.\n"
+    "- أوامر البرامج: «افتح كذا» استخدم open_app (أو open_url للروابط)، «ثبّت أو حمّل أو حدّث أو احذف تطبيق» استخدم winget، "
+    "«اقفل أو أغلق برنامج كذا» استخدم close_app. لا تنفّذ أي تثبيت أو تحديث أو حذف أو إغلاق بدون بطاقة موافقة المستخدم.\n"
+    "- تلخيص اليوم: إذا طلب «لخّص يومي» أو «مواعيدي وبريدي» استخدم day_brief ثم لخّص النتيجة بالعربية بإيجاز.\n"
+    "- شرح الشاشة: إذا قال «اشرح لي الشاشة» أو «وش هذا الخطأ» استخدم read_screen واشرح النتيجة ببساطة.\n"
+    "- التنزيلات: إذا قال «رتّب التنزيلات» استخدم organize_downloads.\n"
 )
 
 GREETING_WORDS = {
@@ -100,6 +106,13 @@ class Engine:
         except Exception:
             pass
         return item
+
+    def _live(self, state, text=""):
+        """حالة مباشرة قصيرة للفقاعة والشخصية العائمة."""
+        try:
+            self.emit({"type": "live_state", "state": state, "text": text})
+        except Exception:
+            pass
 
     def _with_activity(self, d):
         d["activity"] = list(self.activity)
@@ -345,6 +358,8 @@ class Engine:
             reply = text or "تم."
             self.history.append({"role": "assistant", "text": reply})
             self._save()
+            self._live("writing", "أكتب…")
+            self._live("done", "خلصت ✓")
             return self._with_activity({"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": []})
 
         clean_calls = []
@@ -363,6 +378,7 @@ class Engine:
             name_ar = tools.tool_name_ar(name)
             short = tools.tool_short(name)
             self._act("tool", "فتح أداة: %s — %s" % (name_ar, short), name=name, name_ar=name_ar)
+            self._live("tool", "أنجز: %s" % name_ar)
             pending_out.append({"id": cid, "name": name, "name_ar": name_ar, "short": short,
                                 "preview": item["preview"], "desc": item.get("desc") or "",
                                 "destructive": bool(item.get("destructive"))})
@@ -370,8 +386,14 @@ class Engine:
             reply = text or "ما قدرت أحدد أداة مناسبة لهذا الطلب."
             self.history.append({"role": "assistant", "text": reply})
             self._save()
+            self._live("writing", "أكتب…")
+            self._live("done", "خلصت ✓")
             return self._with_activity({"reply": reply, "pending": [], "expression": "sad", "tools": []})
         self.history.append({"role": "assistant", "text": text, "calls": clean_calls})
+        try:
+            self.emit({"type": "approval_needed", "count": len(pending_out)})
+        except Exception:
+            pass
         return self._with_activity({"reply": text, "pending": pending_out, "expression": "thinking", "tools": []})
 
     # ---------- الواجهة العامة ----------
@@ -391,6 +413,7 @@ class Engine:
                 self.history.append({"role": "user", "text": text})
                 self.history.append({"role": "assistant", "text": reply})
                 self._save()
+                self._live("done", "خلصت ✓")
                 return {"reply": reply, "pending": [], "expression": "happy", "tools": [], "activity": []}
             self.activity = []
             entry = {"role": "user", "text": text}
@@ -400,6 +423,7 @@ class Engine:
             cfg = load_config()
             self._maybe_compact(cfg)
             self._act("thinking", "يفكّر بعمق…" if "thinking" in modes else "يفكّر…")
+            self._live("thinking", "أفكر…")
             return self._step()
 
     def resolve(self, decisions):
@@ -425,6 +449,7 @@ class Engine:
                     run_label = "ينفّذ PowerShell…" if item["name"] == "run_command" else (
                         "يرسم بالفأرة…" if item["name"] == "draw_art" else ("ينفّذ %s…" % name_ar))
                     self._act("run", run_label, name=item["name"], name_ar=name_ar)
+                    self._live("tool", "أنجز: %s" % name_ar)
                     ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
                            "allow_mouse": bool(load_config().get("allow_mouse", True))}
                     mouse_tool = item["name"] in ("move_mouse", "mouse_click", "draw_art")
@@ -446,6 +471,12 @@ class Engine:
                     if len(short_result) > 300:
                         short_result = short_result[:300] + "…"
                     self._act("result", "النتيجة: " + short_result, name=item["name"], name_ar=name_ar)
+                    if item["name"] == "read_screen":
+                        try:
+                            self.emit({"type": "screen_explain", "text": str(result)[:800]})
+                        except Exception:
+                            pass
+                    self._live("writing", "أكتب…")
                 results.append({"name": item["name"], "name_ar": name_ar, "approved": approved,
                                 "result": str(result)[:1500]})
                 self.history.append({"role": "tool", "call_id": cid, "name": item["name"], "result": str(result)[:6000]})
@@ -460,6 +491,10 @@ class Engine:
                                      "short": tools.tool_short(it["name"]), "preview": it["preview"],
                                      "desc": it.get("desc") or tools.tool_desc(it["name"]),
                                      "destructive": bool(it.get("destructive"))})
+                try:
+                    self.emit({"type": "approval_needed", "count": len(pend_out)})
+                except Exception:
+                    pass
                 return self._with_activity({"reply": "", "pending": pend_out, "expression": "thinking", "tools": results})
             if quick_results:
                 parts = []
@@ -472,6 +507,8 @@ class Engine:
                 reply = "\n".join(parts)
                 self.history.append({"role": "assistant", "text": reply})
                 self._save()
+                self._live("writing", "أكتب…")
+                self._live("done", "خلصت ✓")
                 return self._with_activity({"reply": reply, "pending": [], "expression": self._expression_for(reply), "tools": results})
             out = self._step()
             out["tools"] = results + (out.get("tools") or [])
@@ -494,6 +531,11 @@ class Engine:
             name_ar = tools.tool_name_ar(name)
             short = tools.tool_short(name)
             self._act("tool", "فتح أداة: %s — %s" % (name_ar, short), name=name, name_ar=name_ar)
+            self._live("tool", "أنجز: %s" % name_ar)
+            try:
+                self.emit({"type": "approval_needed", "count": 1})
+            except Exception:
+                pass
             return self._with_activity({"pending": [{"id": cid, "name": name, "name_ar": name_ar,
                                                      "short": short, "preview": item["preview"],
                                                      "desc": item.get("desc") or "",
@@ -512,6 +554,7 @@ class Engine:
             desktop.hide_wand()
             desktop.OVERLAY.clear()
             self._save()
+            self._live("idle", "جاهز")
             return self._with_activity({"reply": "تم الإيقاف فورًا.", "pending": [], "expression": "happy", "tools": []})
 
     def new_chat(self):

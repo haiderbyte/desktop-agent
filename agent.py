@@ -1,17 +1,22 @@
 # -*- coding: utf-8 -*-
-"""DazaiDesktop 3.1 — مساعد سطح المكتب العربي: شخصية، أدوات بموافقة، ذاكرة مشفّرة، ومتصفح خاص."""
+"""DazaiDesktop 3.6 — مساعد سطح المكتب العربي: شخصية، أدوات بموافقة، ذاكرة مشفّرة،
+نداء صوتي «يا دزاي»، شخصية عائمة على سطح المكتب، ووضع شريط النظام."""
 import atexit
 import ctypes
 import os
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 
-from app import desktop, monitor, server
+from app import desktop, monitor, server, tray
 from app.config import CFG_DIR, asset_path, ensure_dirs, load_config
 
 PORT_FILE = os.path.join(CFG_DIR, "server.port")
+
+# مراجع نوافذ التطبيق (الرئيسية + الشخصية العائمة) بعد إنشائها
+WINDOWS = {"main": None, "float": None}
 
 
 def _single_instance():
@@ -47,6 +52,13 @@ def _existing_token():
 
 def _app_url(port, token):
     url = "http://127.0.0.1:%d/" % port
+    if token:
+        url += "#t=" + token
+    return url
+
+
+def _float_url(port, token):
+    url = "http://127.0.0.1:%d/float" % port
     if token:
         url += "#t=" + token
     return url
@@ -99,8 +111,79 @@ def _set_window_icon(title):
         pass
 
 
-def _launch_webview(url):
-    """يفتح التطبيق في نافذة Windows أصلية بمحرك WebView2 المدمج في النظام.
+def _show_main():
+    w = WINDOWS.get("main")
+    if not w:
+        return
+    try:
+        w.show()
+    except Exception:
+        pass
+    try:
+        w.restore()
+    except Exception:
+        pass
+
+
+def _hide_main():
+    w = WINDOWS.get("main")
+    if not w:
+        return
+    try:
+        w.hide()
+    except Exception:
+        pass
+    fw = WINDOWS.get("float")
+    if fw:
+        try:
+            fw.show()
+        except Exception:
+            pass
+
+
+def _quit_app():
+    try:
+        from app.browser import BROWSER
+        if BROWSER.active():
+            BROWSER.close()
+    except Exception:
+        pass
+    try:
+        if getattr(server.APP, "tray", None) is not None:
+            server.APP.tray.stop()
+    except Exception:
+        pass
+    try:
+        server._remove_token_file()
+    except Exception:
+        pass
+    try:
+        _remove_port_file()
+    except Exception:
+        pass
+    try:
+        os._exit(0)
+    except Exception:
+        pass
+
+
+def _window_action(action):
+    """أوامر النافذة من الواجهة/الشخصية العائمة/شريط النظام: show, minimize, hide, quit."""
+    act = str(action or "show").strip().lower()
+    if act in ("show", "open", "restore"):
+        _show_main()
+        return "shown"
+    if act in ("minimize", "tray", "hide"):
+        _hide_main()
+        return "hidden"
+    if act == "quit":
+        threading.Timer(0.25, _quit_app).start()
+        return "quitting"
+    return "unknown"
+
+
+def _launch_webview(url, float_url=None):
+    """يفتح التطبيق في نافذة Windows أصلية (WebView2) + نافذة الشخصية العائمة.
     يرجع True إذا اشتغلت النافذة وأُغلقت، وFalse إذا تعذّر إنشاء WebView2 (فنرجع لـ Edge --app)."""
     try:
         import webview
@@ -113,8 +196,24 @@ def _launch_webview(url):
         storage = None
     title = "DazaiDesktop"
     try:
-        webview.create_window(
+        main_win = webview.create_window(
             title, url, width=1180, height=820, min_size=(920, 620), background_color="#07130e")
+        WINDOWS["main"] = main_win
+        WINDOWS["float"] = None
+        if float_url:
+            try:
+                float_win = webview.create_window(
+                    "DazaiDesktop Float", float_url, width=260, height=330,
+                    frameless=True, on_top=True, resizable=False, background_color="#07130e")
+                WINDOWS["float"] = float_win
+            except Exception:
+                try:
+                    float_win = webview.create_window(
+                        "DazaiDesktop Float", float_url, width=260, height=330, on_top=True)
+                    WINDOWS["float"] = float_win
+                except Exception:
+                    WINDOWS["float"] = None
+        server.APP.float_window = WINDOWS["float"] is not None
 
         def on_start():
             _set_window_icon(title)
@@ -179,10 +278,27 @@ def main():
     except Exception:
         pass
     atexit.register(_remove_port_file)
+    server.APP.window_action = _window_action
     server.APP.start_background(port)
+
+    # أيقونة شريط النظام (فتح / كتم الصوت / خروج)
+    try:
+        cfg = load_config()
+        if cfg.get("tray", True):
+            server.APP.tray = tray.start_tray(
+                _show_main,
+                lambda: server.APP.toggle_mute(),
+                _quit_app,
+                lambda: bool(load_config().get("wake_muted")),
+            )
+    except Exception:
+        server.APP.tray = None
+
     url = _app_url(port, server.AUTH_TOKEN)
-    used_webview = _launch_webview(url)
+    furl = _float_url(port, server.AUTH_TOKEN)
+    used_webview = _launch_webview(url, furl)
     if not used_webview:
+        server.APP.float_window = False
         _launch_window(url)
         try:
             while True:
@@ -193,6 +309,11 @@ def main():
         from app.browser import BROWSER
         if BROWSER.active():
             BROWSER.close()
+    except Exception:
+        pass
+    try:
+        if getattr(server.APP, "tray", None) is not None:
+            server.APP.tray.stop()
     except Exception:
         pass
     try:

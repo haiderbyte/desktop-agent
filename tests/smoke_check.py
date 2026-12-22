@@ -92,7 +92,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 3.5.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.5.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 3.6.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.6.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -653,9 +653,220 @@ def main():
         st, body = req(port, "GET", "/")
         ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
         check("settings UI has cloudflare account, worker url/auth and default badge",
-              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.5")), st)
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.6")), st)
     finally:
         config.save_config(saved_cfg_cf)
+
+    # --- v3.6: النداء الصوتي، الشخصية العائمة، winget، الإغلاق، ملخص اليوم، مراقب التنزيلات ---
+    st, body = req(port, "GET", "/assets/ui_v36.js")
+    v36_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("UI v3.6 layer served (wake word, live states, float, winget approval)",
+          st == 200 and all(x in v36_text for x in
+                            ("__DAZAI_FLOAT__", "دزاي", "يا وكيل", "أفكر", "أكتب", "أنجز", "أسمعك",
+                             "خلصت", "الاستماع للنداء", "Ctrl+Alt+M", "floatBubble", "speechSynthesis",
+                             "/api/transcribe", "/api/voice_command", "/api/mute")),
+          st)
+    check("UI v3.6 wake listener uses ar-YE, 8s silence and greeting from saved name",
+          "ar-YE" in v36_text and "ar-SA" in v36_text and "8000" in v36_text
+          and "مرحبا" in v36_text and "voice_command" in v36_text and "approval_needed" in v36_text,
+          "missing wake details")
+    st, body = req(port, "GET", "/float")
+    float_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("/float page served with character, bubble, mute and ui_v36",
+          st == 200 and all(x in float_text for x in ("floatBubble", "floatChar", "floatMute", "floatOpen", "ui_v36.js")),
+          st)
+    st, body = req(port, "GET", "/")
+    main_ui = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("main UI injects v3.6 layer", "ui_v36.js" in main_ui, st)
+    cfg_now = config.load_config()
+    check("config defaults enable wake word, not muted, downloads watch, tray",
+          cfg_now.get("wake_word") is True and cfg_now.get("wake_muted") is False
+          and cfg_now.get("downloads_watch") is True and cfg_now.get("tray") is True,
+          {k: cfg_now.get(k) for k in ("wake_word", "wake_muted", "downloads_watch", "tray")})
+    st, d = req(port, "GET", "/api/state", token=tok)
+    check("state exposes float_window and transcribe_ready flags",
+          isinstance(d, dict) and "float_window" in d and "transcribe_ready" in d, (st, list(d.keys()) if isinstance(d, dict) else d))
+    st, d = req(port, "POST", "/api/mute", {"muted": True}, token=tok)
+    check("POST /api/mute mutes and persists",
+          st == 200 and d.get("muted") is True and config.load_config().get("wake_muted") is True, (st, d))
+    st, d = req(port, "GET", "/api/poll?since=0", token=tok)
+    evs_mute = [e for e in ((d or {}).get("events") or []) if e.get("type") == "mute_changed"]
+    check("mute change emits mute_changed event", any(e.get("muted") is True for e in evs_mute), evs_mute)
+    st, d = req(port, "POST", "/api/mute", {"muted": False}, token=tok)
+    check("POST /api/mute unmutes", st == 200 and d.get("muted") is False, (st, d))
+    st, d = req(port, "POST", "/api/window", {"action": "show"}, token=tok)
+    check("window control reports unavailable without a window",
+          st == 200 and d.get("ok") is False and d.get("error"), (st, d))
+    st, d = req(port, "POST", "/api/voice_command", {"text": "افتح المفكرة"}, token=tok)
+    check("POST /api/voice_command queues a voice_command event", st == 200 and d.get("ok") is True, (st, d))
+    st, d = req(port, "GET", "/api/poll?since=0", token=tok)
+    evs_vc = [e for e in ((d or {}).get("events") or []) if e.get("type") == "voice_command"]
+    check("voice_command event carries the spoken text",
+          any(e.get("text") == "افتح المفكرة" for e in evs_vc), evs_vc)
+
+    # أدوات winget / close_app / day_brief
+    check("winget and close_app registered with Arabic meta and approval-required",
+          any(t["name"] == "winget" for t in tools_mod.TOOLS)
+          and any(t["name"] == "close_app" for t in tools_mod.TOOLS)
+          and any(t["name"] == "day_brief" for t in tools_mod.TOOLS)
+          and tools_mod.TOOL_META.get("winget", {}).get("name")
+          and tools_mod.TOOL_META.get("close_app", {}).get("name")
+          and tools_mod.TOOL_META.get("day_brief", {}).get("name")
+          and "winget" in tools_mod.DESTRUCTIVE_TOOLS and "close_app" in tools_mod.DESTRUCTIVE_TOOLS,
+          sorted(tools_mod.TOOL_NAMES))
+    check("winget preview names action and exact command for the approval card",
+          "تثبيت برنامج عبر winget" in tools_mod.preview("winget", {"action": "install", "name": "X"})
+          and "winget install --name 'X' -e" in tools_mod.preview("winget", {"action": "install", "name": "X"})
+          and "حذف تطبيق عبر winget" in tools_mod.preview("winget", {"action": "uninstall", "name": "Y"})
+          and "winget uninstall --name 'Y' -e" in tools_mod.preview("winget", {"action": "uninstall", "name": "Y"}),
+          tools_mod.preview("winget", {"action": "install", "name": "X"}))
+    captured_w = []
+    saved_run_ps = tools_mod._run_ps
+    try:
+        def fake_run_ps(cmd, cwd=None, timeout=120, emit=None):
+            captured_w.append(cmd)
+            return "ok"
+        tools_mod._run_ps = fake_run_ps
+        tools_mod.execute("winget", {"action": "install", "name": "Google Chrome"}, {})
+        tools_mod.execute("winget", {"action": "uninstall", "name": "Notepad++"}, {})
+        tools_mod.execute("winget", {"action": "update"}, {})
+        out_missing = tools_mod._run_ps  # noqa
+    finally:
+        tools_mod._run_ps = saved_run_ps
+    check("winget install/uninstall/update run via winget with agreement flags",
+          len(captured_w) == 3
+          and "winget install --name 'Google Chrome' -e --accept-package-agreements --accept-source-agreements" in captured_w[0]
+          and "winget uninstall --name 'Notepad++' -e --accept-package-agreements --accept-source-agreements" in captured_w[1]
+          and "winget upgrade --all" in captured_w[2]
+          and all("Get-Command winget" in c for c in captured_w),
+          captured_w)
+    check("winget refuses install/uninstall without a target",
+          "اسم البرنامج" in tools_mod.execute("winget", {"action": "install"}, {})
+          and "اسم البرنامج" in tools_mod.execute("winget", {"action": "uninstall"}, {}))
+
+    ps_close = tools_mod._close_app_ps("notepad", False)
+    ps_force = tools_mod._close_app_ps("notepad", True)
+    check("close_app preview and PowerShell close named process windows gracefully",
+          "إغلاق البرنامج: notepad" in tools_mod.preview("close_app", {"name": "notepad"})
+          and "CloseMainWindow" in ps_close and "NOT_FOUND" in ps_close
+          and "-and 0)" in ps_close and "-and 1)" in ps_force,
+          ps_close)
+    saved_run_ps2 = tools_mod._run_ps
+    try:
+        tools_mod._run_ps = lambda cmd, cwd=None, timeout=120, emit=None: "NOT_FOUND"
+        out_nf = tools_mod.execute("close_app", {"name": "nope"}, {})
+        tools_mod._run_ps = lambda cmd, cwd=None, timeout=120, emit=None: "CLOSED:2"
+        out_ok = tools_mod.execute("close_app", {"name": "notepad"}, {})
+    finally:
+        tools_mod._run_ps = saved_run_ps2
+    check("close_app reports not found and closed windows in Arabic",
+          "ما لقيت برنامج مفتوح" in out_nf and "أغلقت 2 نافذة" in out_ok, (out_nf, out_ok))
+
+    saved_exec_conn = connectors_mod.execute
+    try:
+        evs_db = []
+        out_db0 = tools_mod.execute("day_brief", {}, {"emit": evs_db.append})
+        check("day_brief without connected accounts explains and offers connect card",
+              "تقويم Google" in out_db0 and any(e.get("type") == "connect_suggest" for e in evs_db),
+              (out_db0, evs_db))
+        connectors_mod.execute = lambda name, a, ctx=None: (
+            "- 2026-12-22T09:00 — اجتماع" if name == "gcal_list_events" else "- رسالة من سام — فاتورة")
+        cfg_db = config.load_config()
+        conns_db = dict(cfg_db.get("connectors") or {})
+        conns_db["gmail"] = {"token": "g-token-smoke"}
+        conns_db["google_calendar"] = {"token": "c-token-smoke"}
+        cfg_db["connectors"] = conns_db
+        config.save_config(cfg_db)
+        out_db = tools_mod.execute("day_brief", {}, {})
+        check("day_brief collects calendar events and unread Gmail for the day summary",
+              "مواعيد التقويم" in out_db and "اجتماع" in out_db
+              and "البريد غير المقروء" in out_db and "فاتورة" in out_db, out_db[:200])
+    finally:
+        connectors_mod.execute = saved_exec_conn
+        cfg_db2 = config.load_config()
+        conns_db2 = dict(cfg_db2.get("connectors") or {})
+        conns_db2.pop("gmail", None)
+        conns_db2.pop("google_calendar", None)
+        cfg_db2["connectors"] = conns_db2
+        config.save_config(cfg_db2)
+
+    # مراقب التنزيلات: اقتراح + موافقة
+    from app import monitor as monitor_mod  # noqa: E402
+    tmp_dl = tempfile.mkdtemp(prefix="dazai_dl_")
+    for _i in range(4):
+        with open(os.path.join(tmp_dl, "file%d.txt" % _i), "w", encoding="utf-8") as _f:
+            _f.write("x")
+    saved_dl_dir = monitor_mod.downloads_dir
+    try:
+        monitor_mod.downloads_dir = lambda: tmp_dl
+        monitor_mod._DL["sig"] = None
+        evs_dl = []
+        monitor_mod.check_and_suggest(evs_dl.append, {"downloads_watch": True})
+        dl_ev = next((e for e in evs_dl if e.get("type") == "suggestion"
+                      and (e.get("suggestion") or {}).get("action") == "downloads"), None)
+        check("downloads monitor suggests tidying with count and approval action",
+              bool(dl_ev) and "4" in (dl_ev.get("suggestion") or {}).get("text", ""), evs_dl)
+        res_dl = monitor_mod.accept(dl_ev["suggestion"]["id"]) if dl_ev else ""
+        check("accepting downloads suggestion organizes Downloads into type folders",
+              "رتبت التنزيلات" in res_dl
+              and os.path.isdir(os.path.join(tmp_dl, "مستندات"))
+              and not os.path.exists(os.path.join(tmp_dl, "file0.txt")),
+              (res_dl, os.listdir(tmp_dl) if os.path.isdir(tmp_dl) else []))
+        for _i in range(4):
+            with open(os.path.join(tmp_dl, "other%d.txt" % _i), "w", encoding="utf-8") as _f:
+                _f.write("y")
+        monitor_mod._DL["sig"] = None
+        evs_dl2 = []
+        monitor_mod.check_and_suggest(evs_dl2.append, {"downloads_watch": False})
+        check("downloads monitor respects downloads_watch off",
+              not any(e.get("type") == "suggestion" and (e.get("suggestion") or {}).get("action") == "downloads"
+                      for e in evs_dl2), evs_dl2)
+    finally:
+        monitor_mod.downloads_dir = saved_dl_dir
+        monitor_mod._DL["sig"] = None
+
+    # الحالات المباشرة للمحرّك + حدث الموافقة
+    saved_gen_live = providers.generate
+    saved_cfg_live = config.load_config()
+    try:
+        cfg_live = config.load_config()
+        cfg_live["provider"] = "ollama"
+        cfg_live["model"] = "smoke-model"
+        config.save_config(cfg_live)
+        seq_live = [
+            {"text": "", "calls": [{"id": "call_live_1", "name": "list_dir", "args": {"path": TMP_CFG}}]},
+            {"text": "تم.", "calls": []},
+        ]
+        providers.generate = lambda *a3, **k3: seq_live.pop(0)
+        evs_live = []
+        e_live = EngineClass(MemoryStore(), evs_live.append)
+        r_live = e_live.chat("افحص المجلد")
+        check("engine emits live state thinking and tool name",
+              any(e.get("type") == "live_state" and e.get("state") == "thinking" for e in evs_live)
+              and any(e.get("type") == "live_state" and "أنجز" in (e.get("text") or "") for e in evs_live),
+              evs_live)
+        check("pending tool emits approval_needed for the floating bubble",
+              any(e.get("type") == "approval_needed" for e in evs_live), evs_live)
+        cid_live = r_live["pending"][0]["id"]
+        evs_live.clear()
+        e_live.resolve({cid_live: True})
+        check("engine emits writing and done live states after finishing",
+              any(e.get("type") == "live_state" and e.get("state") == "writing" for e in evs_live)
+              and any(e.get("type") == "live_state" and e.get("state") == "done" for e in evs_live),
+              evs_live)
+    finally:
+        providers.generate = saved_gen_live
+        config.save_config(saved_cfg_live)
+
+    from app import tray as tray_mod  # noqa: E402
+    check("tray module provides start_tray and desktop has Ctrl+Alt+M mute hotkey",
+          callable(getattr(tray_mod, "start_tray", None))
+          and callable(getattr(tools_mod.desktop, "start_mute_hotkey", None)),
+          (dir(tray_mod), dir(tools_mod.desktop)))
+    st, d = req(port, "GET", "/api/tools", token=tok)
+    names36 = [t.get("name") for t in ((d or {}).get("tools") or [])]
+    check("tools catalogue includes winget, close_app and day_brief",
+          all(x in names36 for x in ("winget", "close_app", "day_brief")), names36)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402
