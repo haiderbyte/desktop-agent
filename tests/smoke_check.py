@@ -1369,6 +1369,19 @@ def main():
     names39 = [t.get("name") for t in ((d or {}).get("tools") or [])]
     check("tools catalogue includes the skill tools",
           all(x in names39 for x in ("save_skill", "list_skills", "run_skill", "delete_skill")), names39)
+    check("v3.9 float page hides by default and transitions smoothly",
+          "prefers-reduced-motion" in v39_text and "dd39-float-hidden" in v39_text
+          and "float_visibility" in v39_text and "transition:opacity .32s" in v39_text
+          and "applyFloatVisibility(false)" in v39_text, "missing float visibility UI")
+    import agent as _agent39  # noqa: E402
+    check("v3.9 float visibility rule: hide with main in front, show otherwise",
+          _agent39._float_should_show(True, False, False, True) is False
+          and _agent39._float_should_show(True, False, False, False) is True
+          and _agent39._float_should_show(True, True, False, False) is True
+          and _agent39._float_should_show(False, False, True, False) is True
+          and callable(getattr(_agent39, "_float_visibility_loop", None))
+          and callable(getattr(_agent39, "_set_float_visible", None)),
+          "float rule")
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

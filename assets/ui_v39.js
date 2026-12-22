@@ -53,6 +53,11 @@
       '.dd37-frame.dd39-blink .dd37-eyes{opacity:.92}',
       '.dd37-frame.dd39-blink .dd37-mouth{opacity:.18}',
 
+      /* الشخصية العائمة: انتقال ناعم للاختفاء والظهور حسب حالة النافذة الرئيسية */
+      '#floatApp{transition:opacity .32s ease,transform .32s cubic-bezier(.16,1,.3,1);will-change:opacity,transform}',
+      'body.dd39-float-hidden #floatApp{opacity:0;transform:translateY(10px) scale(.94);pointer-events:none}',
+      'body.dd39-float-hidden #dd39Daypart{opacity:0}',
+
       /* انتقالات ناعمة بين الأقسام */
       '.tab.dd39-in{animation:dd39TabIn .3s cubic-bezier(.16,1,.3,1)}',
       '@keyframes dd39TabIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
@@ -79,6 +84,7 @@
       '@media (prefers-reduced-motion: reduce){',
       '  .dd37-frame:not(.speaking):not(.typing):not(.nod),.dd37-frame.dd39-blink,.tab.dd39-in{animation:none!important}',
       '  #dd39Daypart .dd39-dp{transition:none!important}',
+      '  #floatApp{transition:none!important}',
       '}'
     ].join('\n');
     (doc.head || doc.documentElement).appendChild(style);
@@ -583,6 +589,40 @@
   }
   window.DD39OpenSkill = openSkillCommand;
 
+  // ---------------------------------------------------------------- إظهار/إخفاء الشخصية العائمة
+  function applyFloatVisibility(visible){
+    try {
+      if (!doc.body) return;
+      if (visible) doc.body.classList.remove('dd39-float-hidden');
+      else doc.body.classList.add('dd39-float-hidden');
+    } catch(e){}
+  }
+  function handleFloatEvent(ev){
+    if (ev && ev.type === 'float_visibility') applyFloatVisibility(ev.visible !== false);
+  }
+  if (IS_FLOAT && typeof window.fetch === 'function' && !window.fetch.__dd39FloatHooked) {
+    var origFloatFetch = window.fetch;
+    var wrappedFloatFetch = function(input, init){
+      var p = origFloatFetch.apply(this, arguments);
+      try {
+        var url = typeof input === 'string' ? input : ((input && input.url) || '');
+        if (url.indexOf('/api/poll') !== -1) {
+          p = p.then(function(res){
+            try {
+              res.clone().json().then(function(d){
+                ((d && d.events) || []).forEach(handleFloatEvent);
+              }).catch(function(){});
+            } catch(e){}
+            return res;
+          });
+        }
+      } catch(e){}
+      return p;
+    };
+    wrappedFloatFetch.__dd39FloatHooked = true;
+    window.fetch = wrappedFloatFetch;
+  }
+
   if (!IS_FLOAT && typeof window.post === 'function' && !window.post.__dd39Hooked) {
     var origPost = window.post;
     var wrappedPost = async function(path, body){
@@ -687,6 +727,10 @@
   function boot39(){
     buildDaypart();
     updateDaypart();
+    if (IS_FLOAT) {
+      // تبدأ مخفية لين ترسل النافذة الرئيسية أمر الظهور (لما تصغر/تروح للشريط/يُفتح برنامج ثاني)
+      applyFloatVisibility(false);
+    }
     scheduleBlink();
     try { setInterval(updateDaypart, 300000); } catch(e){}
     if (!IS_FLOAT) {
