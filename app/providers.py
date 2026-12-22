@@ -11,9 +11,10 @@ import uuid
 class ProviderError(Exception):
     """خطأ مفهوم بالعربية يظهر للمستخدم بدل رموز HTTP."""
 
-    def __init__(self, message, code=None):
+    def __init__(self, message, code=None, kind=None):
         Exception.__init__(self, message)
         self.code = code
+        self.kind = kind
 
 
 PROVIDERS = {
@@ -239,22 +240,22 @@ def request_json(url, payload=None, headers=None, timeout=180, provider_name="ا
         try:
             return json.loads(raw)
         except Exception:
-            raise ProviderError("رد غير متوقع من %s: ما رجع بيانات مفهومة." % provider_name)
+            raise ProviderError("رد غير متوقع من %s: ما رجع بيانات مفهومة." % provider_name, kind="format")
     except urllib.error.HTTPError as e:
-        raise ProviderError(_http_error_message(e.code, provider_name), code=e.code)
+        raise ProviderError(_http_error_message(e.code, provider_name), code=e.code, kind="http")
     except urllib.error.URLError as e:
         reason = getattr(e, "reason", None)
         if isinstance(reason, socket.timeout) or isinstance(e, socket.timeout):
-            raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name)
+            raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name, kind="timeout")
         if isinstance(reason, ConnectionRefusedError):
-            raise ProviderError("ما قدرت أوصل لـ%s. إذا كان محليًا تأكد إنه شغّال، وإلا تأكد من الرابط." % provider_name)
-        raise ProviderError("ما فيه اتصال بالإنترنت أو ما قدر يوصل لـ%s." % provider_name)
+            raise ProviderError("ما قدرت أوصل لـ%s. إذا كان محليًا تأكد إنه شغّال، وإلا تأكد من الرابط." % provider_name, kind="network")
+        raise ProviderError("ما فيه اتصال بالإنترنت أو ما قدر يوصل لـ%s." % provider_name, kind="network")
     except (socket.timeout, TimeoutError):
-        raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name)
+        raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name, kind="timeout")
     except ProviderError:
         raise
     except Exception:
-        raise ProviderError("صار خطأ غير متوقع أثناء الاتصال مع %s." % provider_name)
+        raise ProviderError("صار خطأ غير متوقع أثناء الاتصال مع %s." % provider_name, kind="network")
 
 
 def _cf_supports_functions(entry):
@@ -323,20 +324,20 @@ def _post_raw(url, data, headers=None, timeout=120, provider_name="Cloudflare Wo
         try:
             return json.loads(raw)
         except Exception:
-            raise ProviderError("رد غير متوقع من %s: ما رجع بيانات مفهومة." % provider_name)
+            raise ProviderError("رد غير متوقع من %s: ما رجع بيانات مفهومة." % provider_name, kind="format")
     except urllib.error.HTTPError as e:
-        raise ProviderError(_http_error_message(e.code, provider_name), code=e.code)
+        raise ProviderError(_http_error_message(e.code, provider_name), code=e.code, kind="http")
     except urllib.error.URLError as e:
         reason = getattr(e, "reason", None)
         if isinstance(reason, socket.timeout) or isinstance(e, socket.timeout):
-            raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name)
-        raise ProviderError("ما فيه اتصال بالإنترنت أو ما قدر يوصل لـ%s." % provider_name)
+            raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name, kind="timeout")
+        raise ProviderError("ما فيه اتصال بالإنترنت أو ما قدر يوصل لـ%s." % provider_name, kind="network")
     except (socket.timeout, TimeoutError):
-        raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name)
+        raise ProviderError("%s تأخر في الرد. جرّب مرة ثانية." % provider_name, kind="timeout")
     except ProviderError:
         raise
     except Exception:
-        raise ProviderError("صار خطأ غير متوقع أثناء الاتصال مع %s." % provider_name)
+        raise ProviderError("صار خطأ غير متوقع أثناء الاتصال مع %s." % provider_name, kind="network")
 
 
 def transcribe_audio(cfg, audio_bytes, mime="audio/wav", timeout=120):
@@ -427,6 +428,45 @@ def provider_status(cfg, provider):
             if code in (401, 403):
                 return {"provider": provider, "status": "wrong_token",
                         "message": "المفتاح غير صحيح أو منتهي — تأكد منه وجرّب مرة ثانية."}
+            return {"provider": provider, "status": "error", "message": str(e)}
+    if provider == "anthropic":
+        name = "Anthropic Claude"
+        key = get_key(cfg, provider)
+        if not key:
+            return {"provider": provider, "status": "no_token",
+                    "message": "ما فيه مفتاح — الصق مفتاح %s أولًا." % name}
+        try:
+            list_models(provider, key=key, cfg=cfg)
+            return {"provider": provider, "status": "connected",
+                    "message": "متصل — %s جاهز." % name}
+        except ProviderError as e:
+            code = getattr(e, "code", None)
+            if code in (401, 403):
+                return {"provider": provider, "status": "wrong_token",
+                        "message": "المفتاح غير صحيح أو منتهي — تأكد منه وجرّب مرة ثانية."}
+            return {"provider": provider, "status": "error", "message": str(e)}
+    if provider == "custom":
+        base = get_base(cfg, "custom")
+        if not base:
+            return {"provider": provider, "status": "no_url",
+                    "message": "ما فيه رابط — اكتب رابط المزوّد الخاص أولًا."}
+        try:
+            list_models("custom", key=get_key(cfg, "custom"), base=base, cfg=cfg)
+            return {"provider": provider, "status": "connected",
+                    "message": "متصل — المزوّد الخاص يرد."}
+        except ProviderError as e:
+            code = getattr(e, "code", None)
+            if code in (401, 403):
+                return {"provider": provider, "status": "wrong_token",
+                        "message": "المفتاح غير صحيح — تأكد منه وجرّب مرة ثانية."}
+            return {"provider": provider, "status": "error", "message": str(e)}
+    if provider in ("ollama", "lmstudio"):
+        name = PROVIDERS[provider]["name"]
+        try:
+            list_models(provider, key=get_key(cfg, provider), cfg=cfg)
+            return {"provider": provider, "status": "connected",
+                    "message": "متصل — %s جاهز." % name}
+        except ProviderError as e:
             return {"provider": provider, "status": "error", "message": str(e)}
     return {"provider": provider, "status": "unknown", "message": "حالة غير معروفة."}
 
@@ -769,25 +809,25 @@ def generate(provider, model, messages, tools=None, system="", key=None, base=No
     """يرسل للمزوّد ويعيد {"text": str, "calls": [...]} أو يرفع ProviderError."""
     p = PROVIDERS.get(provider)
     if not p:
-        raise ProviderError("المزوّد غير معروف.")
+        raise ProviderError("المزوّد غير معروف.", kind="config")
     name = p["name"]
     model = (model or "").strip()
     if not model:
-        raise ProviderError("اختر نموذجًا أولًا من الإعدادات.")
+        raise ProviderError("اختر نموذجًا أولًا من الإعدادات.", kind="config")
     key = (key or "").strip()
     if not p.get("optional_key") and not p.get("local") and not key:
-        raise ProviderError("حط مفتاح %s في الإعدادات أولًا." % name)
+        raise ProviderError("حط مفتاح %s في الإعدادات أولًا." % name, kind="config")
     if provider in ("custom", "cloudflare", "worker"):
         base = (base or "").strip()
     else:
         base = (p.get("base") or "").strip()
     base = base.rstrip("/")
     if provider == "custom" and not base:
-        raise ProviderError("حط رابط المزوّد الخاص في الإعدادات أولًا.")
+        raise ProviderError("حط رابط المزوّد الخاص في الإعدادات أولًا.", kind="config")
     if provider == "cloudflare" and not base:
-        raise ProviderError("حط معرّف حساب Cloudflare في الإعدادات أولًا.")
+        raise ProviderError("حط معرّف حساب Cloudflare في الإعدادات أولًا.", kind="config")
     if provider == "worker" and not base:
-        raise ProviderError("حط رابط الـWorker في الإعدادات أولًا.")
+        raise ProviderError("حط رابط الـWorker في الإعدادات أولًا.", kind="config")
     if provider == "worker":
         base = worker_base(base)
     if p["kind"] == "gemini":
@@ -797,3 +837,333 @@ def generate(provider, model, messages, tools=None, system="", key=None, base=No
     if headers is None and key and provider not in ("worker",):
         headers = {"Authorization": "Bearer " + key}
     return _call_openai(name, base, key, model, messages, system, tools, timeout, extra_headers=headers)
+
+
+# ==================== سلسلة المزوّدين البدلاء (4.0) ====================
+MAX_FALLBACKS = 3
+
+ARABIC_SLOTS = {1: "الأول", 2: "الثاني", 3: "الثالث", 4: "الرابع"}
+
+
+def arabic_slot(slot):
+    try:
+        return ARABIC_SLOTS.get(int(slot), str(slot))
+    except Exception:
+        return str(slot)
+
+
+def normalize_fallback(raw, existing=None):
+    """ينظّف مدخل مزوّد بديل: النوع، النموذج، الرابط، الهيدر، معرّف الحساب، وعلامة التفعيل."""
+    raw = raw if isinstance(raw, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
+    provider = str(raw.get("provider") or existing.get("provider") or "").strip().lower()
+    if provider not in PROVIDERS:
+        provider = "worker"
+    mode = str(raw.get("auth_mode") or existing.get("auth_mode") or "bearer").strip().lower()
+    if mode not in ("bearer", "x-api-key"):
+        mode = "bearer"
+    entry = {
+        "id": str(raw.get("id") or existing.get("id") or ("fb_" + uuid.uuid4().hex[:8])).strip(),
+        "provider": provider,
+        "model": str(raw.get("model") if raw.get("model") is not None else existing.get("model") or "").strip(),
+        "url": str(raw.get("url") if raw.get("url") is not None else existing.get("url") or "").strip(),
+        "auth_mode": mode,
+        "account_id": str(raw.get("account_id") if raw.get("account_id") is not None else existing.get("account_id") or "").strip(),
+        "label": str(raw.get("label") if raw.get("label") is not None else existing.get("label") or "").strip()[:60],
+        "enabled": bool(raw.get("enabled", existing.get("enabled", True))),
+        "key": "",
+    }
+    if str(raw.get("key") or "").strip():
+        entry["key"] = str(raw.get("key")).strip()
+    elif existing.get("key"):
+        entry["key"] = str(existing.get("key") or "").strip()
+    return entry
+
+
+def _fallback_label(entry):
+    p = entry.get("provider")
+    pname = (PROVIDERS.get(p) or {}).get("name") or p
+    if entry.get("label"):
+        return entry["label"]
+    if p == "worker" and entry.get("url"):
+        try:
+            host = urllib.parse.urlparse(entry["url"]).netloc or entry["url"]
+        except Exception:
+            host = entry["url"]
+        return "%s (%s)" % (pname, host)
+    if p == "custom" and entry.get("url"):
+        try:
+            host = urllib.parse.urlparse(entry["url"]).netloc or entry["url"]
+        except Exception:
+            host = entry["url"]
+        return "مزوّد خاص (%s)" % host
+    return pname
+
+
+def resolve_fallback(cfg, fb):
+    """يحوّل مدخل بديل إلى إعداد جاهز للاستدعاء، أو None إذا ناقص."""
+    if not isinstance(fb, dict):
+        return None
+    provider = str(fb.get("provider") or "").strip().lower()
+    pdef = PROVIDERS.get(provider)
+    if not pdef:
+        return None
+    cfg = cfg or {}
+    keys = cfg.get("keys") or {}
+    model = str(fb.get("model") or "").strip()
+    key = str(fb.get("key") or "").strip()
+    base = ""
+    headers = {}
+    if provider == "worker":
+        w = worker_config(cfg)
+        url = str(fb.get("url") or "").strip() or w["url"]
+        if not url:
+            return None
+        mode = str(fb.get("auth_mode") or "bearer").strip().lower()
+        if mode not in ("bearer", "x-api-key"):
+            mode = "bearer"
+        token = key or w["token"]
+        base = worker_base(url)
+        if token and mode == "x-api-key":
+            headers["x-api-key"] = token
+        elif token:
+            headers["Authorization"] = "Bearer " + token
+        key = token
+        if not model and provider == str(cfg.get("provider") or ""):
+            model = str(cfg.get("model") or "").strip()
+        if not model:
+            model = w["model"]
+    elif provider == "cloudflare":
+        acct = str(fb.get("account_id") or "").strip() or cf_account(cfg)
+        key = key or str(keys.get("cloudflare") or "").strip()
+        if not acct or not key:
+            return None
+        base = CLOUDFLARE_API.format(account_id=acct) + "/v1"
+        headers = {"Authorization": "Bearer " + key}
+        if not model:
+            model = str((cfg.get("cloudflare") or {}).get("model") or "").strip() or CLOUDFLARE_DEFAULT_MODEL
+    elif provider == "custom":
+        base = str(fb.get("url") or "").strip() or str((cfg.get("base_urls") or {}).get("custom") or "").strip()
+        if not base:
+            return None
+        base = base.rstrip("/")
+        key = key or str(keys.get("custom") or "").strip()
+        if key:
+            headers = {"Authorization": "Bearer " + key}
+    elif pdef.get("local"):
+        base = str(fb.get("url") or "").strip() or pdef.get("base") or ""
+        if not base:
+            return None
+        base = base.rstrip("/")
+        key = key or "local"
+        headers = {"Authorization": "Bearer local"}
+    else:
+        key = key or str(keys.get(provider) or "").strip()
+        if not key:
+            return None
+        base = pdef.get("base") or ""
+        if pdef["kind"] == "openai":
+            headers = {"Authorization": "Bearer " + key}
+    if not model:
+        return None
+    return {
+        "id": str(fb.get("id") or ""),
+        "slot": 0,
+        "provider": provider,
+        "model": model,
+        "key": key,
+        "base": base,
+        "headers": headers,
+        "label": _fallback_label(fb),
+        "source": "fallback",
+    }
+
+
+def fallback_ready(cfg, fb):
+    r = resolve_fallback(cfg, fb)
+    if not r:
+        return False
+    if r["provider"] == "worker":
+        return bool(r["base"])
+    return bool(r["base"] and r["model"] and (r["key"] or (PROVIDERS.get(r["provider"]) or {}).get("optional_key")
+                                               or (PROVIDERS.get(r["provider"]) or {}).get("local")))
+
+
+def chain(cfg, start_id=None):
+    """سلسلة المزوّدين بالترتيب: الأساسي (1) ثم البدلاء المفعّلون (2..4)."""
+    entries = []
+    prov = str((cfg or {}).get("provider") or "gemini")
+    pdef = PROVIDERS.get(prov) or {}
+    model = str((cfg or {}).get("model") or "").strip()
+    entries.append({
+        "id": "primary",
+        "slot": 1,
+        "provider": prov,
+        "model": model,
+        "key": get_key(cfg, prov),
+        "base": get_base(cfg, prov),
+        "headers": auth_headers(cfg, prov),
+        "label": (pdef.get("name") or prov) + ((" / " + model) if model else ""),
+        "source": "primary",
+    })
+    slot = 2
+    for fb in (cfg or {}).get("fallbacks") or []:
+        if not isinstance(fb, dict):
+            continue
+        if fb.get("enabled", True) is False:
+            continue
+        r = resolve_fallback(cfg, fb)
+        if not r:
+            continue
+        if not fallback_ready(cfg, fb):
+            continue
+        r["slot"] = slot
+        entries.append(r)
+        slot += 1
+        if slot > MAX_FALLBACKS + 1:
+            break
+    if start_id and len(entries) > 1:
+        idx = next((i for i, e in enumerate(entries) if e.get("id") == start_id), 0)
+        if idx > 0:
+            entries = [entries[idx]] + entries[:idx] + entries[idx + 1:]
+    return entries
+
+
+def should_failover(err):
+    """هل الخطأ يستوجب التحويل للمزوّد التالي؟ شبكة/مهلة/401/403/429/5xx."""
+    if isinstance(err, (socket.timeout, TimeoutError, ConnectionError)):
+        return True
+    if not isinstance(err, ProviderError):
+        return False
+    kind = getattr(err, "kind", None)
+    if kind in ("timeout", "network"):
+        return True
+    code = getattr(err, "code", None)
+    if not isinstance(code, int):
+        return False
+    return code in (401, 403, 408, 429) or (500 <= code < 600)
+
+
+def generate_chain(cfg, messages, tools=None, system="", timeout=180, on_switch=None, start_id=None):
+    """يرسل للمزوّد الأول؛ وإذا فشل بخطأ يستوجب التحويل يجرّب اللي بعده تلقائيًا.
+
+    يعيد (الرد، المدخل المستخدم، قائمة مرات التحويل). يرفع ProviderError إذا فشل الكل.
+    """
+    entries = chain(cfg, start_id=start_id)
+    switches = []
+    last_err = None
+    for idx, entry in enumerate(entries):
+        try:
+            res = generate(entry["provider"], entry["model"], messages, tools=tools, system=system,
+                           key=entry.get("key"), base=entry.get("base"), timeout=timeout,
+                           headers=entry.get("headers") or None)
+            return res, entry, switches
+        except Exception as e:
+            last_err = e
+            can_next = idx < len(entries) - 1 and should_failover(e)
+            if not can_next:
+                if isinstance(e, ProviderError):
+                    raise
+                raise ProviderError("صار خطأ في الاتصال مع المزوّد. جرّب مرة ثانية.", kind="network")
+            dest = entries[idx + 1]
+            info = {"from": entry, "to": dest, "slot": dest.get("slot") or (idx + 2),
+                    "error": str(e), "code": getattr(e, "code", None)}
+            switches.append(info)
+            if on_switch:
+                try:
+                    on_switch(info)
+                except Exception:
+                    pass
+    if isinstance(last_err, ProviderError):
+        raise last_err
+    raise ProviderError("ما فيه مزوّد جاهز. أضف مفتاحًا أو مزوّدًا بديلًا من الإعدادات.", kind="config")
+
+
+def _fallback_effective_cfg(cfg, fb):
+    """نسخة إعدادات تحمل مفاتيح المدخل البديل فقط، لفحص الاتصال."""
+    import copy as _copy
+    ecfg = _copy.deepcopy(cfg or {})
+    prov = str(fb.get("provider") or "").strip().lower()
+    model = str(fb.get("model") or "").strip()
+    key = str(fb.get("key") or "").strip()
+    if prov == "worker":
+        w = dict(ecfg.get("worker") or {})
+        if str(fb.get("url") or "").strip():
+            w["url"] = str(fb.get("url")).strip()
+        if str(fb.get("auth_mode") or "").strip():
+            w["auth_mode"] = "x-api-key" if str(fb.get("auth_mode")).strip().lower() in ("x-api-key", "x_api_key", "apikey") else "bearer"
+        if key:
+            w["token"] = key
+        if model:
+            w["model"] = model
+        ecfg["worker"] = w
+    elif prov == "cloudflare":
+        cf = dict(ecfg.get("cloudflare") or {})
+        if str(fb.get("account_id") or "").strip():
+            cf["account_id"] = str(fb.get("account_id")).strip()
+        if model:
+            cf["model"] = model
+        ecfg["cloudflare"] = cf
+        if key:
+            ecfg.setdefault("keys", {})["cloudflare"] = key
+    elif prov == "custom":
+        if str(fb.get("url") or "").strip():
+            ecfg.setdefault("base_urls", {})["custom"] = str(fb.get("url")).strip()
+        if key:
+            ecfg.setdefault("keys", {})["custom"] = key
+    elif prov in ("ollama", "lmstudio"):
+        if str(fb.get("url") or "").strip():
+            ecfg.setdefault("base_urls", {})[prov] = str(fb.get("url")).strip()
+    else:
+        if key:
+            ecfg.setdefault("keys", {})[prov] = key
+    return ecfg
+
+
+def check_fallback(cfg, fb):
+    """فحص اتصال مدخل مزوّد بديل (يحفظ أو غير محفوظ)."""
+    entry = normalize_fallback(fb, fb if isinstance(fb, dict) else None)
+    prov = entry.get("provider")
+    pdef = PROVIDERS.get(prov)
+    if not pdef:
+        return {"provider": prov, "status": "unknown", "message": "المزوّد غير معروف."}
+    if prov == "worker" and not (entry.get("url") or worker_config(cfg)["url"]):
+        return {"provider": prov, "status": "no_url", "message": "ما فيه رابط — اكتب رابط الـWorker أولًا."}
+    if prov == "custom" and not (entry.get("url") or get_base(cfg, "custom")):
+        return {"provider": prov, "status": "no_url", "message": "ما فيه رابط — اكتب رابط المزوّد أولًا."}
+    ecfg = _fallback_effective_cfg(cfg, entry)
+    res = provider_status(ecfg, prov)
+    if res.get("status") == "connected" and not str(entry.get("model") or (cfg.get("cloudflare") or {}).get("model") or "").strip() and prov not in ("worker",):
+        # النماذج غير مطلوبة لفحص الاتصال
+        pass
+    return res
+
+
+def public_fallback(cfg, fb, slot=None):
+    prov = str(fb.get("provider") or "")
+    out = {
+        "id": str(fb.get("id") or ""),
+        "provider": prov,
+        "provider_name": (PROVIDERS.get(prov) or {}).get("name") or prov,
+        "model": str(fb.get("model") or ""),
+        "url": str(fb.get("url") or ""),
+        "auth_mode": str(fb.get("auth_mode") or "bearer"),
+        "account_id": str(fb.get("account_id") or ""),
+        "label": _fallback_label(fb),
+        "enabled": bool(fb.get("enabled", True)),
+        "has_key": bool(str(fb.get("key") or "").strip()),
+        "ready": bool(fallback_ready(cfg, fb)),
+    }
+    if slot is not None:
+        out["slot"] = slot
+    return out
+
+
+def public_chain(cfg):
+    """وصف مختصر للسلسلة الفعلية (للواجهة والفحص)."""
+    out = []
+    for e in chain(cfg):
+        out.append({"id": e.get("id"), "slot": e.get("slot"), "provider": e.get("provider"),
+                    "provider_name": (PROVIDERS.get(e.get("provider")) or {}).get("name") or e.get("provider"),
+                    "model": e.get("model"), "label": e.get("label"), "source": e.get("source")})
+    return out

@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from app import desktop, monitor, pdf_tools
+from app import desktop, monitor, pdf_tools, projects as projects_mod
 from app import browser as browser_mod
 from app.config import USER_HOME, load_config
 
@@ -201,6 +201,16 @@ TOOLS = [
         "name": "delete_skill",
         "description": "يحذف مهارة محفوظة بالاسم.",
         "parameters": _schema({"name": S}, ["name"]),
+    },
+    {
+        "name": "read_project_files",
+        "description": "اقرأ ملفات مشروعي: بحث بالاسم أو المحتوى داخل أحد مشاريع المستخدم المحفوظة، أو قراءة ملف معيّن منه.",
+        "parameters": _schema({"project": S, "query": S, "file": S}, ["project"]),
+    },
+    {
+        "name": "build_project",
+        "description": "ابني لي مشروع: ينشئ مجلد مشروع جديد بهيكل جاهز (صفحة HTML/JS أو أداة Python CLI أو واجهة ويب بدون React) من وصف، ثم يطلب موافقة المستخدم على كتابة كل ملف على حدة.",
+        "parameters": _schema({"name": S, "description": S, "kind": S}, ["name", "description"]),
     },
 ]
 
@@ -405,6 +415,18 @@ TOOL_META = {
         "description": "يحذف مهارة محفوظة بالاسم بعد موافقة المستخدم.",
         "short": "حذف مهارة محفوظة",
     },
+    "read_project_files": {
+        "name": "اقرأ ملفات مشروعي",
+        "badge": "قراءة فقط",
+        "description": "يبحث داخل ملفات أحد مشاريعك بالاسم أو المحتوى، أو يقرأ ملفًا معيّنًا منه، ضمن حدود آمنة.",
+        "short": "البحث في ملفات مشروع",
+    },
+    "build_project": {
+        "name": "ابني لي مشروع",
+        "badge": "تتطلب موافقة",
+        "description": "ينشئ مجلد مشروع جديد بهيكل جاهز من وصفك (صفحة HTML/JS، أداة Python CLI، أو واجهة ويب بدون React) ثم يعرض كتابة كل ملف بموافقة مستقلة.",
+        "short": "إنشاء مشروع جديد بهيكل جاهز",
+    },
 }
 
 
@@ -412,7 +434,7 @@ DESTRUCTIVE_TOOLS = {
     "run_command", "write_file", "organize_downloads", "draw_overlay", "draw_art",
     "move_mouse", "mouse_click", "type_text", "press_key", "open_url", "open_app",
     "browser", "clipboard", "pdf", "local_model", "run_macro", "remember_fact",
-    "winget", "close_app", "save_skill", "run_skill", "delete_skill",
+    "winget", "close_app", "save_skill", "run_skill", "delete_skill", "build_project",
 }
 
 
@@ -486,6 +508,24 @@ TOOL_NAMES = {t["name"] for t in TOOLS}
 
 def preview(name, a):
     a = a or {}
+    if name == "read_project_files":
+        p = str(a.get("project") or a.get("name") or "")
+        if a.get("file"):
+            return "قراءة الملف «%s» من مشروع: %s" % (a.get("file"), p)
+        if a.get("query"):
+            return "بحث داخل مشروع «%s» عن: %s" % (p, a.get("query"))
+        return "قراءة ملفات مشروع: " + p
+    if name == "build_project":
+        nm = str(a.get("name") or "مشروع جديد")
+        kind = str(a.get("kind") or "vanilla")
+        desc = str(a.get("description") or a.get("about") or "")
+        try:
+            files = projects_mod.scaffold_files(nm, kind, desc)
+            names = "، ".join(files.keys())
+        except Exception:
+            names = ""
+        return ("إنشاء مجلد مشروع «%s» (%s) — %s\nثم كتابة الملفات بموافقة مستقلة لكل ملف: %s"
+                % (nm, projects_mod.scaffold_kind_label(kind), desc[:200], names))
     if name == "run_command":
         c = str(a.get("command", ""))
         cwd = a.get("cwd")
@@ -1033,6 +1073,69 @@ def execute(name, a, ctx=None):
     ctx = ctx or {}
     a = a or {}
     try:
+        if name == "read_project_files":
+            store = ctx.get("projects")
+            if store is None:
+                store = projects_mod.ProjectsStore()
+            ref = str(a.get("project") or a.get("name") or "").strip()
+            if not store.list():
+                root = str(load_config().get("projects_dir") or "").strip()
+                if root:
+                    try:
+                        store.set_root(root)
+                        store.scan()
+                    except Exception:
+                        pass
+            return projects_mod.read_project_files(store, ref, a.get("query") or "", a.get("file") or "")
+        if name == "build_project":
+            store = ctx.get("projects")
+            if store is None:
+                store = projects_mod.ProjectsStore()
+            pname = str(a.get("name") or "").strip()
+            if not pname:
+                return "اكتب اسم المشروع أولًا."
+            desc = str(a.get("description") or a.get("about") or "").strip()
+            kind = str(a.get("kind") or "vanilla").strip()
+            cfg = load_config()
+            base = str(cfg.get("projects_dir") or "").strip() or None
+            plan = projects_mod.prepare_scaffold(store, pname, kind, desc, base_dir=base)
+            folder = plan["folder"]
+            try:
+                os.makedirs(folder, exist_ok=True)
+            except Exception as e:
+                return "ما قدرت أنشئ مجلد المشروع: " + str(e)
+            files = plan["files"]
+            engine = ctx.get("engine")
+            if engine is not None and hasattr(engine, "pending"):
+                queued = []
+                for rel, content in files.items():
+                    fpath = os.path.join(folder, rel)
+                    cid = "call_" + uuid.uuid4().hex[:10]
+                    fargs = {"path": fpath, "content": content}
+                    item = {"id": cid, "name": "write_file", "args": fargs,
+                            "preview": preview("write_file", fargs), "desc": tool_desc("write_file"),
+                            "destructive": True, "quick": False}
+                    engine.pending[cid] = item
+                    engine.pending_order.append(cid)
+                    queued.append({"id": cid, "name": "write_file", "args": fargs})
+                if queued and hasattr(engine, "history"):
+                    engine.history.append({"role": "assistant", "text": "", "calls": queued})
+                store.register_plan(folder, plan["name"], kind, desc, list(files.keys()))
+                names = "، ".join(files.keys())
+                return ("جهّزت مشروع «%s» في %s — %d ملفات بانتظار موافقتك على الكتابة (%s)."
+                        % (plan["name"], folder, len(files), names))
+            written = []
+            for rel, content in files.items():
+                fpath = os.path.join(folder, rel)
+                try:
+                    with open(fpath, "w", encoding="utf-8") as f:
+                        f.write(content)
+                    written.append(rel)
+                except Exception:
+                    pass
+            store.register_plan(folder, plan["name"], kind, desc, written or list(files.keys()))
+            return ("أنشأت مشروع «%s» في %s (%d ملفات: %s)."
+                    % (plan["name"], folder, len(written), "، ".join(written)))
         if name == "run_command":
             return _run_ps(str(a.get("command", "")), a.get("cwd"), emit=ctx.get("emit"))
         if name == "list_dir":

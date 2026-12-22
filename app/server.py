@@ -13,6 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from app import connectors, local_models, monitor, proactive, providers, tools
+from app import projects as projects_mod
 from app import desktop
 from app import memory as memory_mod
 from app import skills as skills_mod
@@ -25,7 +26,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.9.0"
+VERSION = "4.0.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -155,11 +156,16 @@ class AppContext:
             self.skills = skills_mod.SkillsStore()
         except Exception:
             self.skills = None
+        try:
+            self.projects = projects_mod.ProjectsStore()
+        except Exception:
+            self.projects = None
         self.lock = threading.Lock()
         self.events = []
         self.terminal = []
         self.event_id = 0
-        self.engine = Engine(self.memory, self.emit, style_store=self.style, skills_store=self.skills)
+        self.engine = Engine(self.memory, self.emit, style_store=self.style,
+                             skills_store=self.skills, projects_store=self.projects)
         self.telegram = TelegramBot(self.engine, self.emit)
         cfg = load_config()
         self.locked = bool((cfg.get("vault") or {}).get("enabled"))
@@ -376,12 +382,21 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _public_cfg(cfg):
-        """نسخة آمنة للواجهة: توكن الـWorker لا يرجع أبدًا، بس علامة إنه محفوظ."""
+        """نسخة آمنة للواجهة: توكن الـWorker ومفاتيح المزوّدين البدلاء ما ترجع أبدًا."""
         out = json.loads(json.dumps(cfg, ensure_ascii=False))
         w = dict(out.get("worker") or {})
         w["has_token"] = bool(w.get("token"))
         w["token"] = ""
         out["worker"] = w
+        fbs = []
+        for fb in out.get("fallbacks") or []:
+            if not isinstance(fb, dict):
+                continue
+            item = dict(fb)
+            item["has_key"] = bool(item.get("key"))
+            item["key"] = ""
+            fbs.append(item)
+        out["fallbacks"] = fbs
         return out
 
     def _state_payload(self):
@@ -410,6 +425,10 @@ class Handler(BaseHTTPRequestHandler):
             "transcribe_ready": bool(providers.cloudflare_configured(cfg)),
             "style_items": len(APP.style.items()) if APP.style is not None else 0,
             "skills_count": len(APP.skills.list()) if APP.skills is not None else 0,
+            "projects_count": len(APP.projects.list()) if APP.projects is not None else 0,
+            "projects_root": APP.projects.root() if APP.projects is not None else "",
+            "fallbacks_max": providers.MAX_FALLBACKS,
+            "chain": providers.public_chain(cfg),
         }
 
     # ---------------- GET ----------------
@@ -433,6 +452,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra_tag += '\n<script src="/assets/ui_v36.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v37.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v39.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v40.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
@@ -504,6 +524,22 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._json({"skills": APP.skills.list() if APP.skills is not None else [],
                                "single_approval": bool(load_config().get("skill_single_approval"))})
+        if path == "/api/projects":
+            if not self._guard():
+                return
+            cfg = load_config()
+            return self._json({"projects": APP.projects.list() if APP.projects is not None else [],
+                               "root": APP.projects.root() if APP.projects is not None else (cfg.get("projects_dir") or ""),
+                               "scanned_at": APP.projects.scanned_at() if APP.projects is not None else 0})
+        if path == "/api/fallbacks":
+            if not self._guard():
+                return
+            cfg = load_config()
+            fbs = []
+            for i, fb in enumerate(cfg.get("fallbacks") or []):
+                fbs.append(providers.public_fallback(cfg, fb, slot=i + 2))
+            return self._json({"fallbacks": fbs, "max": providers.MAX_FALLBACKS,
+                               "chain": providers.public_chain(cfg)})
         if path == "/api/file":
             if not self._guard():
                 return
@@ -600,6 +636,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._style(body)
         if path == "/api/skills":
             return self._skills(body)
+        if path == "/api/projects":
+            return self._projects(body)
+        if path == "/api/fallbacks":
+            return self._fallbacks(body)
         if path == "/api/local":
             return self._local(body)
         if path == "/api/telegram":
@@ -667,9 +707,12 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("provider", "model", "theme", "allow_mouse", "persona", "voice_reply",
                   "monitor", "clipboard_watch", "wake_word", "wake_muted", "downloads_watch",
                   "tray", "proactive", "proactive_interval", "gaming_mode",
-                  "skill_single_approval", "sound_events", "onboarding_done", "macros"):
+                  "skill_single_approval", "sound_events", "onboarding_done", "macros",
+                  "projects_dir"):
             if k in body:
                 cfg[k] = body[k]
+        if "projects_dir" in cfg:
+            cfg["projects_dir"] = str(cfg.get("projects_dir") or "").strip()
         try:
             pi = int(cfg.get("proactive_interval") or 60)
         except Exception:
@@ -754,6 +797,12 @@ class Handler(BaseHTTPRequestHandler):
             w["model"] = str(cfg.get("model")).strip()
             cfg["worker"] = w
         save_config(cfg)
+        if any(k in body for k in ("provider", "model", "keys", "worker", "cloudflare",
+                                   "base_urls", "default_provider")):
+            try:
+                APP.engine.clear_provider_pin()
+            except Exception:
+                pass
         if bool(cfg.get("wake_muted")) != before_muted:
             APP.emit({"type": "mute_changed", "muted": bool(cfg.get("wake_muted"))})
         return self._json({"ok": True, "cfg": self._public_cfg(cfg),
@@ -882,6 +931,120 @@ class Handler(BaseHTTPRequestHandler):
             res = dict(res or {})
             res["ok"] = True
             return self._json(res)
+        return self._json({"error": "إجراء غير معروف"}, 400)
+
+    def _projects(self, body):
+        if APP.projects is None:
+            return self._json({"ok": False, "error": "مخزن المشاريع غير متاح الآن."}, 500)
+        action = str(body.get("action") or "").strip()
+        if action in ("scan", "refresh"):
+            root = str(body.get("root") or body.get("path") or "").strip()
+            cfg = load_config()
+            if not root:
+                root = str(cfg.get("projects_dir") or body.get("projects_dir") or APP.projects.root() or "").strip()
+            if root:
+                cfg["projects_dir"] = root
+                save_config(cfg)
+                APP.projects.set_root(root)
+            projects = APP.projects.scan(root or None)
+            return self._json({"ok": True, "projects": projects, "root": APP.projects.root(),
+                               "scanned_at": APP.projects.scanned_at(), "count": len(projects)})
+        if action == "set_dir":
+            root = str(body.get("root") or body.get("path") or body.get("projects_dir") or "").strip()
+            cfg = load_config()
+            cfg["projects_dir"] = root
+            save_config(cfg)
+            APP.projects.set_root(root)
+            return self._json({"ok": True, "root": APP.projects.root()})
+        if action == "delete":
+            ok = APP.projects.remove(str(body.get("id") or ""))
+            return self._json({"ok": ok, "projects": APP.projects.list()})
+        if action == "clear":
+            APP.projects.clear()
+            return self._json({"ok": True, "projects": []})
+        if action == "read":
+            out = projects_mod.read_project_files(APP.projects, str(body.get("project") or body.get("id") or ""),
+                                                  body.get("query") or "", body.get("file") or "")
+            return self._json({"ok": True, "result": out})
+        return self._json({"error": "إجراء غير معروف"}, 400)
+
+    def _fallbacks(self, body):
+        cfg = load_config()
+        fbs = list(cfg.get("fallbacks") or [])
+        action = str(body.get("action") or "").strip()
+
+        def _public_list():
+            out = []
+            for i, fb in enumerate(cfg.get("fallbacks") or []):
+                out.append(providers.public_fallback(cfg, fb, slot=i + 2))
+            return out
+
+        if action == "save":
+            fid = str(body.get("id") or "").strip()
+            idx = next((i for i, fb in enumerate(fbs) if str(fb.get("id")) == fid), -1) if fid else -1
+            existing = fbs[idx] if idx >= 0 else None
+            if existing is None and len(fbs) >= providers.MAX_FALLBACKS:
+                return self._json({"ok": False, "error": "الحد الأقصى %d مزوّدين بدلاء." % providers.MAX_FALLBACKS}, 400)
+            entry = providers.normalize_fallback(body, existing)
+            if existing is not None:
+                fbs[idx] = entry
+            else:
+                fbs.append(entry)
+            cfg["fallbacks"] = fbs[:providers.MAX_FALLBACKS]
+            save_config(cfg)
+            try:
+                APP.engine.clear_provider_pin()
+            except Exception:
+                pass
+            return self._json({"ok": True, "entry": providers.public_fallback(cfg, entry),
+                               "fallbacks": _public_list(), "chain": providers.public_chain(cfg)})
+        if action == "delete":
+            fid = str(body.get("id") or "").strip()
+            cfg["fallbacks"] = [fb for fb in fbs if str(fb.get("id")) != fid]
+            save_config(cfg)
+            try:
+                APP.engine.clear_provider_pin()
+            except Exception:
+                pass
+            return self._json({"ok": True, "fallbacks": _public_list(), "chain": providers.public_chain(cfg)})
+        if action in ("move", "reorder"):
+            if action == "reorder":
+                order = [str(x) for x in (body.get("order") or [])]
+                by_id = {str(fb.get("id")): fb for fb in fbs}
+                new_list = [by_id[i] for i in order if i in by_id]
+                new_list += [fb for fb in fbs if str(fb.get("id")) not in order]
+            else:
+                fid = str(body.get("id") or "").strip()
+                direction = str(body.get("direction") or body.get("dir") or "").strip().lower()
+                idx = next((i for i, fb in enumerate(fbs) if str(fb.get("id")) == fid), -1)
+                if idx < 0:
+                    return self._json({"ok": False, "error": "ما لقيت المزوّد البديل."}, 404)
+                new_idx = idx - 1 if direction in ("up", "forwards", "أعلى") else idx + 1
+                if 0 <= new_idx < len(fbs):
+                    fbs[idx], fbs[new_idx] = fbs[new_idx], fbs[idx]
+                new_list = fbs
+            cfg["fallbacks"] = new_list[:providers.MAX_FALLBACKS]
+            save_config(cfg)
+            try:
+                APP.engine.clear_provider_pin()
+            except Exception:
+                pass
+            return self._json({"ok": True, "fallbacks": _public_list(), "chain": providers.public_chain(cfg)})
+        if action == "check":
+            fid = str(body.get("id") or "").strip()
+            existing = next((fb for fb in fbs if str(fb.get("id")) == fid), None) if fid else None
+            raw = dict(existing or {})
+            for k in ("provider", "model", "url", "auth_mode", "account_id", "label", "key"):
+                if k in body and body.get(k) is not None:
+                    if k == "key" and not str(body.get("key") or "").strip():
+                        continue
+                    raw[k] = body.get(k)
+            res = providers.check_fallback(cfg, raw)
+            res["id"] = fid
+            return self._json(res)
+        if action == "list":
+            return self._json({"fallbacks": _public_list(), "max": providers.MAX_FALLBACKS,
+                               "chain": providers.public_chain(cfg)})
         return self._json({"error": "إجراء غير معروف"}, 400)
 
     def _vault(self, body):

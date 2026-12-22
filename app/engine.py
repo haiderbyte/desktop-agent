@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 
-from app import connectors, desktop, pdf_tools, providers, tools
+from app import connectors, desktop, pdf_tools, providers, projects as projects_mod, tools
 from app import memory as memory_mod
 from app import skills as skills_mod
 from app import style_memory as style_mod
@@ -35,6 +35,11 @@ SYSTEM_PROMPT = (
     "- الاقتراحات الاستباقية: قد تصلك رسالة من بطاقة «سويه» فيها اقتراح مساعدة؛ نفّذ الطلب بالأدوات المناسبة مع موافقة المستخدم كالمعتاد.\n"
     "- أسلوب المستخدم: طابقه في ردودك القصيرة (اللهجة، الكلمات، الطول) حسب قسم [أسلوب المستخدم] إذا كان موجودًا، ولا تسرد هذه الحقائق عليه.\n"
     "- المهارات: إذا فيه مهارة محفوظة تطابق طلب المستخدم استخدم run_skill لتشغيلها بدل تنفيذها يدويًا، ولما يقول «علّمك مهارة: ...» أو «احفظ هذا كمهارة» استخدم save_skill، ويمكنك عرضها بـlist_skills وحذفها بـdelete_skill.\n"
+    "- مشاريعي: تعرف مشاريع المستخدم على جهازه من قسم [مشاريعي] (الاسم والمسار واللغة وملخص الوصف). " 
+    "إذا سأل عن مشروع أو ملفاته أو قال «ابحث في مشروعي» استخدم read_project_files، وإذا قال «ابني لي مشروع» استخدم build_project " 
+    "ليجهّز الهيكل ثم يوافق المستخدم على كتابة كل ملف.\n"
+    "- المزوّدون البدلاء: إذا فشل المزوّد الأول (شبكة أو مفتاح أو ضغط) يتحوّل التطبيق تلقائيًا للمزوّد التالي بدون سؤال، " 
+    "فأكمل المهمة عاديًا ولا تطلب من المستخدم تغيير الإعدادات.\n"
 )
 
 GREETING_WORDS = {
@@ -83,7 +88,7 @@ ALLOWED_MODES = tuple(MODE_PROMPTS)
 
 
 class Engine:
-    def __init__(self, memory_store, emit, style_store=None, skills_store=None):
+    def __init__(self, memory_store, emit, style_store=None, skills_store=None, projects_store=None):
         self.mem = memory_store
         self.emit = emit
         try:
@@ -94,6 +99,10 @@ class Engine:
             self.skills = skills_store if skills_store is not None else skills_mod.SkillsStore()
         except Exception:
             self.skills = skills_store
+        try:
+            self.projects = projects_store if projects_store is not None else projects_mod.ProjectsStore()
+        except Exception:
+            self.projects = projects_store
         self.lock = threading.RLock()
         self.history, self.summary = memory_mod.load_session()
         self.pending = {}
@@ -101,6 +110,8 @@ class Engine:
         self.locked_check = None
         self.activity = []
         self.request_modes = []
+        self.pinned_provider = ""
+        self.last_switches = []
 
     def _locked(self):
         try:
@@ -285,16 +296,13 @@ class Engine:
                 lines.append("نتيجة أداة %s: %s" % (m.get("name"), str(m.get("result") or "")[:300]))
         convo = "\n".join(lines)[:12000]
         summary = ""
-        prov = cfg.get("provider")
         try:
-            res = providers.generate(
-                prov, cfg.get("model"),
+            res = self._provider_call(
+                cfg,
                 [{"role": "user", "text": "لخّص المحادثة التالية في نقاط قصيرة بالعربية تحفظ المهام والقرارات والحقائق المهمة فقط:\n\n" + convo}],
                 tools=None,
                 system="أنت تلخّص محادثة سابقة بين مستخدم ومساعده. اكتب ملخصًا مختصرًا بالعربية بدون إيموجي.",
-                key=providers.get_key(cfg, prov),
-                base=providers.get_base(cfg, prov),
-                headers=providers.auth_headers(cfg, prov),
+                notify=False,
             )
             summary = (res.get("text") or "").strip()
         except Exception:
@@ -343,11 +351,51 @@ class Engine:
             skills_ctx = ""
         if skills_ctx:
             parts.append("\n" + skills_ctx)
+        try:
+            proj_ctx = self.projects.system_context() if self.projects is not None else ""
+        except Exception:
+            proj_ctx = ""
+        if proj_ctx:
+            parts.append("\n[مشاريعي — مشاريع المستخدم على جهازه]\n" + proj_ctx)
         if self.summary:
             parts.append("\n[ملخص المحادثة السابقة]\n" + self.summary)
         now = time.strftime("%Y-%m-%d %H:%M")
         parts.append("\n[الوقت الآن: %s]" % now)
         return "\n".join(parts)
+
+    def clear_provider_pin(self):
+        """يرجّع السلسلة تبدأ من المزوّد الأساسي (بعد تعديل الإعدادات أو محادثة جديدة)."""
+        self.pinned_provider = ""
+
+    def _provider_call(self, cfg, messages, tools=None, system="", timeout=180, notify=True):
+        """يرسل للمزوّد عبر السلسلة (الأساسي ثم البدلاء) مع تسجيل رسالة التحويل في المحادثة."""
+        self.last_switches = []
+        switches = []
+
+        def on_switch(info):
+            dest = info.get("to") or {}
+            slot = int(dest.get("slot") or info.get("slot") or 2)
+            text = "حوّلت للمزوّد %s تلقائيًا" % providers.arabic_slot(slot)
+            switches.append(text)
+            if notify:
+                try:
+                    self.emit({"type": "notice", "text": text})
+                except Exception:
+                    pass
+                self._act("switch", text, provider=dest.get("provider"), slot=slot)
+
+        res, used, switch_list = providers.generate_chain(
+            cfg, messages, tools=tools, system=system, timeout=timeout,
+            on_switch=on_switch,
+            start_id=self.pinned_provider or None,
+        )
+        if switch_list and used:
+            self.last_switches = switches
+            if used.get("source") == "fallback" and used.get("id"):
+                self.pinned_provider = str(used.get("id"))
+            elif used.get("id") == "primary":
+                self.pinned_provider = ""
+        return res
 
     def _step(self):
         cfg, err = self._cfg_or_error()
@@ -361,14 +409,8 @@ class Engine:
             extra_tools = []
         all_tools = list(tools.TOOLS) + extra_tools
         try:
-            prov_cur = cfg.get("provider")
-            res = providers.generate(
-                prov_cur, cfg.get("model"), self.history,
-                tools=all_tools, system=self._system_text(),
-                key=providers.get_key(cfg, prov_cur),
-                base=providers.get_base(cfg, prov_cur),
-                headers=providers.auth_headers(cfg, prov_cur),
-            )
+            res = self._provider_call(cfg, self.history, tools=all_tools, system=self._system_text(),
+                                      notify=True)
         except providers.ProviderError as e:
             self._act("error", "تعذّر إكمال الرد: " + str(e))
             return self._with_activity({"reply": str(e), "pending": [], "expression": "sad", "tools": []})
@@ -493,7 +535,7 @@ class Engine:
                     self._act("run", run_label, name=item["name"], name_ar=name_ar)
                     self._live("tool", "أنجز: %s" % name_ar)
                     ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
-                           "skills": self.skills, "style": self.style,
+                           "skills": self.skills, "style": self.style, "projects": self.projects,
                            "allow_mouse": bool(load_config().get("allow_mouse", True))}
                     mouse_tool = item["name"] in ("move_mouse", "mouse_click", "draw_art")
                     if mouse_tool:
@@ -631,15 +673,12 @@ class Engine:
         if err:
             return "تعذّر تشغيل الخطوة النصية: " + err
         try:
-            prov = cfg.get("provider")
-            res = providers.generate(
-                prov, cfg.get("model"),
+            res = self._provider_call(
+                cfg,
                 [{"role": "user", "text": prompt}],
                 tools=None,
                 system="أنت تنفّذ خطوة من مهارة علّمها المستخدم لمساعده. نفّذ المطلوب وأعطِ نتيجة قصيرة بالعربية بدون إيموجي.",
-                key=providers.get_key(cfg, prov),
-                base=providers.get_base(cfg, prov),
-                headers=providers.auth_headers(cfg, prov),
+                notify=True,
             )
             return (res.get("text") or "").strip() or "تم."
         except Exception as e:
@@ -663,7 +702,7 @@ class Engine:
         cfg = load_config()
         single = bool(cfg.get("skill_single_approval"))
         base_ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
-                    "skills": self.skills, "style": self.style,
+                    "skills": self.skills, "style": self.style, "projects": self.projects,
                     "allow_mouse": bool(cfg.get("allow_mouse", True))}
         out_lines = []
         queued = []
@@ -758,6 +797,7 @@ class Engine:
             self.pending_order = []
             self.activity = []
             self.request_modes = []
+            self.pinned_provider = ""
             self._save()
             return {"ok": True}
 
@@ -774,16 +814,13 @@ class Engine:
         if err:
             return err
         try:
-            prov_cur = cfg.get("provider")
-            res = providers.generate(
-                prov_cur, cfg.get("model"),
+            res = self._provider_call(
+                cfg,
                 [{"role": "user", "text": str(question or "وش ظاهر في الشاشة؟ اشرح الخطأ ببساطة."),
                   "images": [{"mime": "image/png", "data": b64}]}],
                 tools=None,
                 system="أنت تقرأ صورة شاشة كمبيوتر وتشرح للمستخدم بالعربية ببساطة وبدون إيموجي. إذا فيه رسالة خطأ اشرحها واقترح الحل.",
-                key=providers.get_key(cfg, prov_cur),
-                base=providers.get_base(cfg, prov_cur),
-                headers=providers.auth_headers(cfg, prov_cur),
+                notify=True,
             )
             return (res.get("text") or "").strip() or "ما قدرت أقرأ الشاشة."
         except providers.ProviderError as e:

@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import threading
+import uuid
 
 APP_NAME = "DazaiDesktop"
 
@@ -30,13 +31,15 @@ ASSETS_DIR = os.path.join(HERE, "assets")
 USER_HOME = os.path.expanduser("~")
 
 DEFAULT_CONFIG = {
-    "version": 3,
+    "version": 4,
     "provider": "gemini",
     "model": "",
     "keys": {},
     "default_provider": "",
     "cloudflare": {"account_id": "", "model": ""},
     "worker": {"url": "", "auth_mode": "bearer", "model": "", "token": ""},
+    "fallbacks": [],
+    "projects_dir": "",
     "base_urls": {"custom": ""},
     "custom_models": {},
     "theme": "dazai",
@@ -223,10 +226,30 @@ def load_config():
         if not conns and legacy_conns:
             conns = legacy_conns
         cfg["connectors"] = conns
-        if legacy_keys or legacy_token or legacy_conns or legacy_worker_token:
+        fb_sec = sec.get("fallback_keys") if isinstance(sec.get("fallback_keys"), dict) else {}
+        raw_fbs = data.get("fallbacks") if isinstance(data.get("fallbacks"), list) else []
+        out_fbs = []
+        legacy_fb = {}
+        for fb in raw_fbs:
+            if not isinstance(fb, dict):
+                continue
+            item = dict(fb)
+            fid = str(item.get("id") or "").strip() or ("fb_" + uuid.uuid4().hex[:8])
+            item["id"] = fid
+            fb_key = str(fb_sec.get(fid) or "").strip()
+            plain_key = str(item.get("key") or "").strip()
+            if plain_key and not fb_key:
+                fb_key = plain_key
+                legacy_fb[fid] = plain_key
+            item["key"] = fb_key
+            out_fbs.append(item)
+        cfg["fallbacks"] = out_fbs[:3]
+        if legacy_keys or legacy_token or legacy_conns or legacy_worker_token or legacy_fb:
             # ترحيل: نقل الأسرار من config.json النصي إلى الملف المشفّر
+            merged_fb = dict(fb_sec)
+            merged_fb.update(legacy_fb)
             _save_secrets({"keys": keys, "telegram_token": token, "connectors": conns,
-                           "worker_token": wtoken})
+                           "worker_token": wtoken, "fallback_keys": merged_fb})
             clean = copy.deepcopy(cfg)
             clean.pop("keys", None)
             clean.pop("connectors", None)
@@ -234,6 +257,9 @@ def load_config():
                 clean["telegram"]["token"] = ""
             if isinstance(clean.get("worker"), dict):
                 clean["worker"]["token"] = ""
+            for fb in clean.get("fallbacks") or []:
+                if isinstance(fb, dict):
+                    fb["key"] = ""
             _write_config(clean)
         return cfg
 
@@ -249,11 +275,26 @@ def save_config(cfg):
         conns = cfg.get("connectors") if isinstance(cfg.get("connectors"), dict) else {}
         worker = copy.deepcopy(cfg.get("worker") or {})
         wtoken = str((worker or {}).get("token") or "")
+        fb_keys = {}
+        fbs = cfg.get("fallbacks") if isinstance(cfg.get("fallbacks"), list) else []
+        clean_fbs = []
+        for fb in fbs[:3]:
+            if not isinstance(fb, dict):
+                continue
+            item = dict(fb)
+            fid = str(item.get("id") or "").strip() or ("fb_" + uuid.uuid4().hex[:8])
+            item["id"] = fid
+            fkey = str(item.get("key") or "")
+            if fkey:
+                fb_keys[fid] = fkey
+            item["key"] = ""
+            clean_fbs.append(item)
         _save_secrets({"keys": keys, "telegram_token": tg_token, "connectors": conns,
-                       "worker_token": wtoken})
+                       "worker_token": wtoken, "fallback_keys": fb_keys})
         clean = copy.deepcopy(cfg)
         clean.pop("keys", None)
         clean.pop("connectors", None)
+        clean["fallbacks"] = clean_fbs
         if isinstance(clean.get("telegram"), dict):
             clean["telegram"]["token"] = ""
         if isinstance(clean.get("worker"), dict):

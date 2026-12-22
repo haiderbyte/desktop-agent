@@ -96,7 +96,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 3.9.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.9.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 4.0.0", st == 200 and isinstance(d, dict) and d.get("version") == "4.0.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -657,7 +657,7 @@ def main():
         st, body = req(port, "GET", "/")
         ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
         check("settings UI has cloudflare account, worker url/auth and default badge",
-              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.9")), st)
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 4.0")), st)
     finally:
         config.save_config(saved_cfg_cf)
 
@@ -1033,11 +1033,11 @@ def main():
     check("main UI injects v3.7 layer after v3.6",
           "ui_v36.js" in main_ui37 and "ui_v37.js" in main_ui37
           and main_ui37.index("ui_v36.js") < main_ui37.index("ui_v37.js"), st)
-    check("main UI about text bumped to 3.9 and not 3.8",
-          "DazaiDesktop 3.9" in main_ui37 and "DazaiDesktop 3.8" not in main_ui37, st)
+    check("main UI about text bumped to 4.0 and not 3.8",
+          "DazaiDesktop 4.0" in main_ui37 and "DazaiDesktop 3.8" not in main_ui37, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 about override bumped to 3.9", st == 200 and "DazaiDesktop 3.9" in v34_text37, st)
+    check("v3.4 about override bumped to 4.0", st == 200 and "DazaiDesktop 4.0" in v34_text37, st)
     st, body = req(port, "GET", "/float")
     float_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v37 after ui_v36",
@@ -1406,12 +1406,12 @@ def main():
     check("main UI injects v3.9 layer after v3.7",
           "ui_v37.js" in main_ui39 and "ui_v39.js" in main_ui39
           and main_ui39.index("ui_v37.js") < main_ui39.index("ui_v39.js"), st)
-    check("main UI about text bumped to 3.9",
-          "DazaiDesktop 3.9" in main_ui39 and "DazaiDesktop 3.8" not in main_ui39, st)
+    check("main UI about text bumped to 4.0",
+          "DazaiDesktop 4.0" in main_ui39 and "DazaiDesktop 3.8" not in main_ui39, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 slash menu includes the /مهارة command and version 3.9",
-          st == 200 and "/مهارة" in v34_39 and "DazaiDesktop 3.9" in v34_39, st)
+    check("v3.4 slash menu includes the /مهارة command and version 4.0",
+          st == 200 and "/مهارة" in v34_39 and "DazaiDesktop 4.0" in v34_39, st)
     st, body = req(port, "GET", "/float")
     float_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v39 after ui_v37",
@@ -1433,6 +1433,403 @@ def main():
           and callable(getattr(_agent39, "_float_visibility_loop", None))
           and callable(getattr(_agent39, "_set_float_visible", None)),
           "float rule")
+
+
+    # --- v4.0: «مشاريعي» (المسح، الفهرس المشفّر، حقن التعليمات، الأدوات) ---
+    from app import projects as projects_mod  # noqa: E402
+    p_root = os.path.join(TMP_CFG, "projects_smoke")
+    os.makedirs(os.path.join(p_root, "web-app", "src"), exist_ok=True)
+    os.makedirs(os.path.join(p_root, "web-app", "node_modules", "inner"), exist_ok=True)
+    os.makedirs(os.path.join(p_root, "py-cli"), exist_ok=True)
+    os.makedirs(os.path.join(p_root, "mobile", "notes", "lib"), exist_ok=True)
+
+    def _w(rel, text):
+        fp = os.path.join(p_root, rel)
+        os.makedirs(os.path.dirname(fp), exist_ok=True)
+        with open(fp, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    _w("web-app/package.json", json.dumps({"name": "web-app", "dependencies": {"react": "^18.2.0"}}))
+    _w("web-app/tsconfig.json", "{}")
+    _w("web-app/index.html", "<html><body>hi</body></html>")
+    _w("web-app/src/app.tsx", "export default function App(){ return null; }\n")
+    _w("web-app/README.md", "# Web App\n\nتطبيق ويب تجريبي لإدارة المهام اليومية.\n")
+    _w("web-app/node_modules/inner/package.json", json.dumps({"name": "inner"}))
+    _w("py-cli/requirements.txt", "flask==3.0\n")
+    _w("py-cli/main.py", "print('hello from py-cli')\n")
+    _w("py-cli/README.md", "# Py CLI\n\nأداة سطر أوامر بسيطة.\n")
+    _w("mobile/notes/pubspec.yaml", "name: notes\nflutter:\n  uses-material-design: true\n")
+    _w("mobile/notes/lib/main.dart", "void main() {}\n")
+
+    proj_path = os.path.join(TMP_CFG, "projects_test.enc")
+    if os.path.exists(proj_path):
+        os.remove(proj_path)
+    ps = projects_mod.ProjectsStore(path=proj_path)
+    found = ps.scan(p_root)
+    found_names = sorted(p.get("name") for p in found)
+    check("v4.0 projects scan detects projects at bounded depth",
+          found_names == ["notes", "py-cli", "web-app"] and "inner" not in found_names, found_names)
+    web = ps.get("web-app") or {}
+    check("v4.0 project detection reads package.json/tsconfig/README and skips node_modules",
+          "JavaScript" in (web.get("languages") or []) and "TypeScript" in (web.get("languages") or [])
+          and "React" in (web.get("frameworks") or [])
+          and "تطبيق ويب تجريبي" in (web.get("readme") or "")
+          and "package.json" in (web.get("key_files") or [])
+          and int(web.get("last_modified") or 0) > 0
+          and int(web.get("files_count") or 0) < 20, web)
+    py = ps.get("py-cli") or {}
+    check("v4.0 project detection reads requirements.txt/main.py (Python + Flask)",
+          "Python" in (py.get("languages") or []) and "Flask" in (py.get("frameworks") or [])
+          and "أداة سطر أوامر" in (py.get("readme") or ""), py)
+    mob = ps.get("notes") or {}
+    check("v4.0 project detection reads pubspec.yaml (Dart + Flutter)",
+          "Dart" in (mob.get("languages") or []) and "Flutter" in (mob.get("frameworks") or []), mob)
+    check("v4.0 projects index saved encrypted and reloads",
+          os.path.exists(proj_path) and os.path.getsize(proj_path) > 0
+          and projects_mod.ProjectsStore(path=proj_path).root() == os.path.abspath(p_root)
+          and sorted(p.get("name") for p in projects_mod.ProjectsStore(path=proj_path).list())
+          == ["notes", "py-cli", "web-app"],
+          projects_mod.ProjectsStore(path=proj_path).list())
+    try:
+        with open(proj_path, "rb") as _pf:
+            _praw = _pf.read()
+        check("v4.0 projects index is DPAPI-encrypted on Windows (dev Linux keeps plain)",
+              os.name != "nt" or (b"web-app" not in _praw and b"package.json" not in _praw),
+              len(_praw))
+    except Exception as e:
+        check("v4.0 projects index file does not store README text in plain", False, e)
+    ctx_sum = ps.system_context()
+    check("v4.0 projects index summary is compact and names projects, language and path",
+          "web-app" in ctx_sum and "React" in ctx_sum and os.path.abspath(p_root) in ctx_sum
+          and "آخر تعديل" in ctx_sum and len(ctx_sum) < 1300, ctx_sum[:200])
+
+    saved_cfg_proj = config.load_config()
+    saved_gen_proj = providers.generate
+    try:
+        cfg_p = config.load_config()
+        cfg_p["provider"] = "ollama"
+        cfg_p["model"] = "smoke-model"
+        cfg_p["projects_dir"] = p_root
+        cfg_p["fallbacks"] = []
+        config.save_config(cfg_p)
+        seen_sys_p = []
+
+        def fake_gen_proj(provider, model, messages, tools=None, system="", **kw):
+            seen_sys_p.append(system or "")
+            return {"text": "عندك ثلاثة مشاريع", "calls": []}
+
+        providers.generate = fake_gen_proj
+        e_pr = EngineClass(MemoryStore(), lambda ev: None, projects_store=ps)
+        r_pr = e_pr.chat("وش مشاريعي الحين")
+        check("v4.0 projects summary is injected into the system prompt",
+              bool(seen_sys_p) and "[مشاريعي" in seen_sys_p[-1] and "web-app" in seen_sys_p[-1]
+              and "React" in seen_sys_p[-1], (seen_sys_p[-1:] or [""])[0][-300:])
+        check("v4.0 chat answers normally with projects in context",
+              isinstance(r_pr, dict) and r_pr.get("reply") == "عندك ثلاثة مشاريع", r_pr)
+    finally:
+        providers.generate = saved_gen_proj
+        config.save_config(saved_cfg_proj)
+
+    out_ps = tools_mod.tool_catalog()
+    ps_meta = next((t for t in out_ps if t.get("name") == "read_project_files"), {})
+    bp_meta = next((t for t in out_ps if t.get("name") == "build_project"), {})
+    check("v4.0 project tools registered with Arabic metadata",
+          ps_meta.get("name_ar") == "اقرأ ملفات مشروعي" and ps_meta.get("badge") == "قراءة فقط"
+          and bp_meta.get("name_ar") == "ابني لي مشروع" and bp_meta.get("badge") == "تتطلب موافقة"
+          and "read_project_files" not in tools_mod.DESTRUCTIVE_TOOLS
+          and "build_project" in tools_mod.DESTRUCTIVE_TOOLS
+          and "بحث داخل مشروع" in tools_mod.preview("read_project_files", {"project": "web-app", "query": "React"})
+          and "إنشاء مجلد مشروع" in tools_mod.preview("build_project", {"name": "x", "kind": "html", "description": "y"}),
+          (ps_meta, bp_meta))
+    out_rp = tools_mod.execute("read_project_files", {"project": "web-app", "query": "React"}, {"projects": ps})
+    check("v4.0 read_project_files searches project content",
+          "package.json" in out_rp and "نتائج البحث" in out_rp, out_rp[:200])
+    out_rp2 = tools_mod.execute("read_project_files", {"project": "py-cli", "file": "main.py"}, {"projects": ps})
+    check("v4.0 read_project_files reads a specific file",
+          "hello from py-cli" in out_rp2 and "[py-cli/main.py]" in out_rp2, out_rp2[:200])
+    out_rp3 = tools_mod.execute("read_project_files", {"project": "nope"}, {"projects": ps})
+    check("v4.0 read_project_files handles unknown project safely",
+          "ما لقيت مشروع" in out_rp3, out_rp3[:160])
+
+    # بناء مشروع: موافقة مستقلة لكل ملف (pending write_file) + تسجيل في الفهرس
+    checks_bp = config.load_config()
+    try:
+        cfg_b = config.load_config()
+        cfg_b["projects_dir"] = p_root
+        config.save_config(cfg_b)
+        e_bp = EngineClass(MemoryStore(), lambda ev: None, projects_store=ps)
+        bp_res = tools_mod.execute("build_project",
+                                   {"name": "صفحتي", "kind": "html", "description": "صفحة اختبار"},
+                                   {"projects": ps, "engine": e_bp})
+        pend_bp = list(e_bp.pending.values())
+        check("v4.0 build_project queues one write_file approval per scaffold file",
+              "بانتظار موافقتك" in bp_res and len(pend_bp) == 4
+              and all(p.get("name") == "write_file" for p in pend_bp)
+              and any(p["args"]["path"].endswith("index.html") for p in pend_bp),
+              (bp_res, [p.get("name") for p in pend_bp]))
+        plan_folder = os.path.dirname(pend_bp[0]["args"]["path"]) if pend_bp else ""
+        for p in pend_bp:
+            tools_mod.execute("write_file", p["args"], {})
+        check("v4.0 build_project scaffold files exist after approvals",
+              os.path.isfile(os.path.join(plan_folder, "index.html"))
+              and os.path.isfile(os.path.join(plan_folder, "app.js"))
+              and os.path.isfile(os.path.join(plan_folder, "styles.css"))
+              and os.path.isfile(os.path.join(plan_folder, "README.md")),
+              plan_folder)
+        reg = ps.get(os.path.basename(plan_folder)) or ps.get("صفحتي") or {}
+        check("v4.0 build_project registers the new project in the index",
+              reg.get("source") == "scaffold" and reg.get("path") == os.path.abspath(plan_folder),
+              reg)
+        e_bp.pending.clear()
+        e_bp.pending_order = []
+        bp_res2 = tools_mod.execute("build_project",
+                                    {"name": "py-cli-two", "kind": "python", "description": "أداة اختبار"},
+                                    {"projects": ps})
+        py_folder = os.path.join(p_root, "py-cli-two")
+        check("v4.0 build_project python CLI scaffold writes main.py and README",
+              "أنشأت مشروع" in bp_res2 and os.path.isfile(os.path.join(py_folder, "main.py"))
+              and os.path.isfile(os.path.join(py_folder, "README.md"))
+              and "argparse" in open(os.path.join(py_folder, "main.py"), encoding="utf-8").read(),
+              bp_res2[:160])
+    finally:
+        config.save_config(checks_bp)
+
+    st, d = req(port, "GET", "/api/projects")
+    check("v4.0 GET /api/projects requires token", st == 401, st)
+    st, d = req(port, "POST", "/api/projects", {"action": "scan", "root": p_root}, token=tok)
+    check("v4.0 POST /api/projects scan returns discovered projects and saves root",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True and d.get("count", 0) >= 3
+          and any(p.get("name") == "web-app" for p in (d.get("projects") or []))
+          and config.load_config().get("projects_dir") == p_root, (st, d if not isinstance(d, dict) else d.get("count")))
+    st, d = req(port, "GET", "/api/projects", token=tok)
+    check("v4.0 GET /api/projects returns the saved project list",
+          st == 200 and isinstance(d, dict) and isinstance(d.get("projects"), list)
+          and any(p.get("name") == "web-app" for p in d.get("projects")), st)
+    st, d = req(port, "GET", "/api/state", token=tok)
+    check("v4.0 state exposes projects count and root",
+          st == 200 and isinstance(d, dict) and d.get("projects_count", 0) >= 3
+          and d.get("projects_root") == p_root, (d.get("projects_count") if isinstance(d, dict) else None))
+
+    # --- v4.0: سلسلة المزوّدين البدلاء ---
+    saved_cfg_fb = config.load_config()
+    try:
+        cfg_fb = config.load_config()
+        cfg_fb["provider"] = "worker"
+        cfg_fb["model"] = "m0"
+        cfg_fb["worker"] = {"url": "https://one.workers.dev/v1", "auth_mode": "bearer", "token": "tok-one", "model": "m0"}
+        cfg_fb["keys"] = {"gemini": "g-key-main", "groq": "q-key-main"}
+        cfg_fb["fallbacks"] = [
+            {"id": "fb_w2", "provider": "worker", "url": "https://two.workers.dev/v1",
+             "auth_mode": "x-api-key", "key": "tok-two", "model": "m2", "enabled": True},
+            {"id": "fb_cf", "provider": "cloudflare", "account_id": "acc-fb",
+             "key": "cf-key-fb", "model": "@cf/google/gemma-4-26b-a4b-it", "enabled": True},
+            {"id": "fb_gem", "provider": "gemini", "key": "g-key-fb", "model": "gemini-2.5-flash", "enabled": True},
+            {"id": "fb_extra", "provider": "groq", "key": "q-key-fb", "model": "llama-3", "enabled": True},
+        ]
+        config.save_config(cfg_fb)
+        cfg_fbl = config.load_config()
+        with open(config.CFG_FILE, encoding="utf-8") as _cf:
+            _cfgtxt = _cf.read()
+        check("v4.0 fallbacks are capped at 3 and their keys stay out of config.json",
+              len(cfg_fbl.get("fallbacks") or []) == 3
+              and "tok-two" not in _cfgtxt and "cf-key-fb" not in _cfgtxt and "g-key-fb" not in _cfgtxt,
+              (len(cfg_fbl.get("fallbacks") or []), "tok-two" in _cfgtxt))
+        check("v4.0 fallback keys load from the encrypted store",
+              (cfg_fbl["fallbacks"][0].get("key") == "tok-two")
+              and (cfg_fbl["fallbacks"][1].get("key") == "cf-key-fb")
+              and (cfg_fbl["fallbacks"][2].get("key") == "g-key-fb"),
+              [f.get("key") for f in cfg_fbl.get("fallbacks") or []])
+        ch_fb = providers.chain(cfg_fbl)
+        check("v4.0 provider chain orders primary then fallbacks with slots 1..4",
+              [c.get("slot") for c in ch_fb] == [1, 2, 3, 4]
+              and [c.get("provider") for c in ch_fb] == ["worker", "worker", "cloudflare", "gemini"]
+              and ch_fb[1].get("base") == "https://two.workers.dev/v1"
+              and ch_fb[1].get("headers", {}).get("x-api-key") == "tok-two"
+              and ch_fb[2].get("base", "").startswith("https://api.cloudflare.com/")
+              and ch_fb[3].get("key") == "g-key-fb",
+              [(c.get("slot"), c.get("provider"), c.get("base")) for c in ch_fb])
+        st, d = req(port, "GET", "/api/state", token=tok)
+        _state_txt = json.dumps(d, ensure_ascii=False)
+        check("v4.0 state hides fallback keys and exposes chain",
+              "tok-two" not in _state_txt and "cf-key-fb" not in _state_txt
+              and isinstance((d or {}).get("chain"), list) and len(d.get("chain") or []) == 4
+              and all(f.get("key") == "" and f.get("has_key") is True
+                      for f in ((d.get("cfg") or {}).get("fallbacks") or [])),
+              (d.get("chain") if isinstance(d, dict) else None))
+
+        saved_gen_fb = providers.generate
+        try:
+            calls_fb = []
+
+            def fake_gen_fb(provider, model, messages, tools=None, system="", key=None, base=None, timeout=180, headers=None):
+                calls_fb.append((provider, model, base))
+                if len(calls_fb) == 1:
+                    raise providers.ProviderError("المفتاح غير صحيح", code=401, kind="http")
+                return {"text": "رد من البديل الثاني", "calls": []}
+
+            providers.generate = fake_gen_fb
+            sw_fb = []
+            res_fb, used_fb, switches_fb = providers.generate_chain(
+                cfg_fbl, [{"role": "user", "text": "اختبار"}], on_switch=sw_fb.append)
+            check("v4.0 chain switches to the second provider on 401 and continues",
+                  res_fb.get("text") == "رد من البديل الثاني" and used_fb.get("slot") == 2
+                  and len(calls_fb) == 2 and len(switches_fb) == 1
+                  and switches_fb[0]["to"]["id"] == "fb_w2"
+                  and switches_fb[0]["slot"] == 2, (calls_fb, used_fb.get("slot")))
+
+            def _fail_with(code=None, kind=None):
+                def _f(*a, **k):
+                    raise providers.ProviderError("فشل", code=code, kind=kind)
+                return _f
+
+            for _label, _code, _kind in (("429", 429, "http"), ("500", 500, "http"),
+                                         ("timeout", None, "timeout"), ("network", None, "network")):
+                calls_fb2 = []
+                _err = {"code": _code, "kind": _kind}
+
+                def _gen_seq(provider, model, messages, tools=None, system="", key=None, base=None, timeout=180, headers=None, _err=_err, _calls=calls_fb2):
+                    _calls.append(provider)
+                    if len(_calls) == 1:
+                        raise providers.ProviderError("فشل", code=_err["code"], kind=_err["kind"])
+                    return {"text": "تمام", "calls": []}
+
+                providers.generate = _gen_seq
+                sw2 = []
+                r2, u2, swl2 = providers.generate_chain(cfg_fbl, [{"role": "user", "text": "x"}],
+                                                         on_switch=sw2.append)
+                check("v4.0 chain fails over on " + _label,
+                      r2.get("text") == "تمام" and u2.get("slot") == 2 and len(sw2) == 1, len(calls_fb2))
+
+            calls_fb3 = []
+
+            def fake_gen_400(provider, model, messages, tools=None, system="", key=None, base=None, timeout=180, headers=None):
+                calls_fb3.append(provider)
+                raise providers.ProviderError("طلب غلط", code=400, kind="http")
+
+            providers.generate = fake_gen_400
+            sw400 = []
+            raised_400 = False
+            try:
+                providers.generate_chain(cfg_fbl, [{"role": "user", "text": "x"}], on_switch=sw400.append)
+            except providers.ProviderError:
+                raised_400 = True
+            check("v4.0 chain does not switch on 400 bad request",
+                  raised_400 and len(calls_fb3) == 1 and not sw400, (len(calls_fb3), sw400))
+
+            # المحرّك: رسالة التحويل في المحادثة + الاستمرار + التثبيت على البديل
+            events_fb = []
+            calls_eng_fb = []
+
+            def fake_gen_eng(provider, model, messages, tools=None, system="", key=None, base=None, timeout=180, headers=None):
+                calls_eng_fb.append((provider, base))
+                if len(calls_eng_fb) == 1:
+                    raise providers.ProviderError("خدمة عليها ضغط", code=503, kind="http")
+                return {"text": "تمت المهمة", "calls": []}
+
+            providers.generate = fake_gen_eng
+            e_fb = EngineClass(MemoryStore(), events_fb.append)
+            r_fb = e_fb.chat("رتّب لي ملفات التنزيلات")
+            notices_fb = [e.get("text") for e in events_fb if isinstance(e, dict) and e.get("type") == "notice"]
+            check("v4.0 engine logs «حوّلت للمزوّد الثاني تلقائيًا» and finishes the task",
+                  isinstance(r_fb, dict) and r_fb.get("reply") == "تمت المهمة"
+                  and "حوّلت للمزوّد الثاني تلقائيًا" in notices_fb, notices_fb)
+            check("v4.0 engine pins the working fallback for the rest of the task",
+                  e_fb.pinned_provider == "fb_w2" and calls_eng_fb[-1][0] == "worker"
+                  and calls_eng_fb[-1][1] == "https://two.workers.dev/v1",
+                  (e_fb.pinned_provider, calls_eng_fb))
+            calls_eng_fb.clear()
+
+            def fake_gen_eng2(provider, model, messages, tools=None, system="", key=None, base=None, timeout=180, headers=None):
+                calls_eng_fb.append((provider, base))
+                return {"text": "جاهز", "calls": []}
+
+            providers.generate = fake_gen_eng2
+            r_fb2 = e_fb.chat("رتّب لي الملفات مرة ثانية")
+            check("v4.0 next request starts from the pinned fallback without another switch",
+                  isinstance(r_fb2, dict) and r_fb2.get("reply") == "جاهز"
+                  and len(calls_eng_fb) == 1 and calls_eng_fb[0][1] == "https://two.workers.dev/v1",
+                  calls_eng_fb)
+        finally:
+            providers.generate = saved_gen_fb
+
+        # فحص الاتصال لمزوّد بديل
+        saved_req_fb = providers.request_json
+        try:
+            providers.request_json = lambda *a, **k: {"data": [{"id": "gemini-2.5-flash"}]}
+            chk_ok = providers.check_fallback(cfg_fbl, cfg_fbl["fallbacks"][2])
+            check("v4.0 fallback check reports connected for a working provider",
+                  chk_ok.get("status") == "connected", chk_ok)
+
+            def fake_401_fb(*a, **k):
+                raise providers.ProviderError("غير صحيح", code=401, kind="http")
+
+            providers.request_json = fake_401_fb
+            chk_bad = providers.check_fallback(cfg_fbl, cfg_fbl["fallbacks"][0])
+            check("v4.0 fallback check reports wrong token for a worker rejecting auth",
+                  chk_bad.get("status") == "wrong_token", chk_bad)
+        finally:
+            providers.request_json = saved_req_fb
+
+        # واجهات API للبدلاء
+        st, d = req(port, "GET", "/api/fallbacks")
+        check("v4.0 GET /api/fallbacks requires token", st == 401, st)
+        st, d = req(port, "POST", "/api/fallbacks",
+                    {"action": "save", "provider": "groq", "model": "llama-3", "key": "q-new", "enabled": True},
+                    token=tok)
+        check("v4.0 POST /api/fallbacks refuses a fourth fallback",
+              st == 400 and isinstance(d, dict) and d.get("ok") is False and d.get("error"), (st, d))
+        st, d = req(port, "POST", "/api/fallbacks",
+                    {"action": "save", "id": "fb_gem", "provider": "gemini",
+                     "model": "gemini-2.5-pro", "enabled": True}, token=tok)
+        check("v4.0 POST /api/fallbacks updates an existing fallback and keeps its key",
+              st == 200 and isinstance(d, dict) and d.get("ok") is True
+              and any(f.get("id") == "fb_gem" and f.get("model") == "gemini-2.5-pro" and f.get("has_key") is True
+                      for f in (d.get("fallbacks") or [])), (st, d))
+        st, d = req(port, "POST", "/api/fallbacks", {"action": "move", "id": "fb_gem", "direction": "up"}, token=tok)
+        check("v4.0 POST /api/fallbacks reorders fallbacks",
+              st == 200 and isinstance(d, dict)
+              and [f.get("id") for f in (d.get("fallbacks") or [])][:2] == ["fb_w2", "fb_gem"]
+              and (d.get("chain") or [{}])[2].get("id") == "fb_gem", (st, d))
+        st, d = req(port, "POST", "/api/fallbacks", {"action": "delete", "id": "fb_gem"}, token=tok)
+        check("v4.0 POST /api/fallbacks deletes a fallback",
+              st == 200 and isinstance(d, dict)
+              and not any(f.get("id") == "fb_gem" for f in (d.get("fallbacks") or []))
+              and len(d.get("fallbacks") or []) == 2, (st, d))
+        st, d = req(port, "GET", "/api/fallbacks", token=tok)
+        check("v4.0 GET /api/fallbacks lists fallbacks with max 3 and chain",
+              st == 200 and isinstance(d, dict) and d.get("max") == 3
+              and isinstance(d.get("fallbacks"), list) and isinstance(d.get("chain"), list), (st, d))
+        st, d = req(port, "POST", "/api/fallbacks",
+                    {"action": "check", "provider": "gemini", "model": "gemini-2.5-flash", "key": "k-check"},
+                    token=tok)
+        check("v4.0 POST /api/fallbacks check responds with a status in Arabic",
+              st == 200 and isinstance(d, dict) and d.get("status") in
+              ("connected", "wrong_token", "no_token", "no_url", "no_account_id", "error", "unknown"),
+              (st, d))
+    finally:
+        config.save_config(saved_cfg_fb)
+
+    # --- v4.0: طبقة الواجهة ---
+    st, body = req(port, "GET", "/assets/ui_v40.js")
+    v40_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v4.0 UI layer served (projects page + fallback chain settings)",
+          st == 200 and all(x in v40_text for x in
+                            ("tab-projects", "projectsPage", "dd40RootInput", "dd40ScanBtn",
+                             "dd40FallbackCard", "dd40FbProvider", "dd40FbModel", "dd40FbUrl",
+                             "dd40FbAuth", "dd40FbKey", "فحص الاتصال", "أعلى", "أسفل",
+                             "المزوّدون البدلاء", "مشاريعي", "/api/projects", "/api/fallbacks",
+                             "DD40", "4.0.0", "Worker ثانٍ")), st)
+    st, body = req(port, "GET", "/")
+    main_ui40 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("main UI injects v4.0 layer after v3.9",
+          "ui_v39.js" in main_ui40 and "ui_v40.js" in main_ui40
+          and main_ui40.index("ui_v39.js") < main_ui40.index("ui_v40.js"), st)
+    check("main UI about text bumped to 4.0 (v4.0 layer sets it)",
+          "DazaiDesktop 4.0" in v40_text, st)
+    st, d = req(port, "GET", "/api/tools", token=tok)
+    names40 = [t.get("name") for t in ((d or {}).get("tools") or [])]
+    check("tools catalogue includes the v4.0 project tools",
+          all(x in names40 for x in ("read_project_files", "build_project")), names40)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

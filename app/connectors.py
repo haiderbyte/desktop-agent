@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 from email.mime.text import MIMEText
 
-UA = "DazaiDesktop/3.9"
+UA = "DazaiDesktop/4.0"
 TIMEOUT = 20
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
 GCAL_API = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
@@ -747,7 +747,7 @@ def _mcp_rpc(url, token, method, params=None, rid=None, session=None):
 def _mcp_connect(url, token):
     res, hdrs = _mcp_rpc(url, token, "initialize", {
         "protocolVersion": "2024-11-05", "capabilities": {},
-        "clientInfo": {"name": "DazaiDesktop", "version": "3.9.0"}}, rid=1)
+        "clientInfo": {"name": "DazaiDesktop", "version": "4.0.0"}}, rid=1)
     session = hdrs.get("mcp-session-id") or ""
     try:
         _mcp_rpc(url, token, "notifications/initialized", {}, rid=None, session=session)

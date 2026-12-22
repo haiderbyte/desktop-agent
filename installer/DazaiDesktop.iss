@@ -1,8 +1,8 @@
-; سكربت Inno Setup لتثبيت DazaiDesktop 3.9
+; سكربت Inno Setup لتثبيت DazaiDesktop 4.0
 ; نافذة التطبيق بمحرك WebView2 المدمج في ويندوز 10/11 (يُحزم داخل الـexe عبر pywebview)،
 ; وإن لم يتوفر WebView2 يرجع التطبيق تلقائيًا لنافذة Edge --app. لا ملفات إضافية مطلوبة.
 #define MyAppName "DazaiDesktop"
-#define MyAppVersion "3.9.0"
+#define MyAppVersion "4.0.0"
 ; pywebview/pythonnet وملفات WebView2 المجمّعة داخل DazaiDesktop.exe
 #define MyAppPublisher "haiderbyte"
 #define MyAppExeName "DazaiDesktop.exe"
