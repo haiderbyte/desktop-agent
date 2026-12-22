@@ -176,6 +176,32 @@ TOOLS = [
         "description": "يجمع مواعيد التقويم القادمة من Google Calendar والبريد غير المقروء من Gmail (إذا كانا مربوطين في قسم الربط) لتلخيص اليوم بالصوت أو بالكتابة. لا يحتاج أي إدخال.",
         "parameters": _schema({}),
     },
+    {
+        "name": "save_skill",
+        "description": "يحفظ مهارة جديدة يعلّمها المستخدم للمساعد (مثل «علّمك مهارة: رتّب تنزيلاتي كل يوم» أو «احفظ هذا كمهارة»): اسم عربي، وصف التشغيل (متى تُستخدم)، خطوات مرتّبة (أدوات بوسائطها أو خطوات نصية)، وجدولة اختيارية مثل «كل يوم 09:00».",
+        "parameters": _schema({
+            "name": S,
+            "trigger": S,
+            "steps": {"type": "array", "items": {"type": "object"}},
+            "schedule": S,
+            "enabled": B,
+        }, ["name", "trigger", "steps"]),
+    },
+    {
+        "name": "list_skills",
+        "description": "يعرض المهارات المحفوظة عند المستخدم مع وصف تشغيلها وحالتها.",
+        "parameters": _schema({"query": S}),
+    },
+    {
+        "name": "run_skill",
+        "description": "يشغّل مهارة محفوظة بالاسم: ينفّذ خطواتها بالترتيب، وكل خطوة أداة تُنفَّذ بعد موافقة المستخدم (أو كلها بموافقة واحدة إذا كان خيار «شغّل المهارة بموافقة واحدة» مفعّلًا).",
+        "parameters": _schema({"name": S}, ["name"]),
+    },
+    {
+        "name": "delete_skill",
+        "description": "يحذف مهارة محفوظة بالاسم.",
+        "parameters": _schema({"name": S}, ["name"]),
+    },
 ]
 
 # جدول البيانات الوصفية الوحيد لكل أداة: الاسم العربي، الشارة، والوصف القصير.
@@ -355,6 +381,30 @@ TOOL_META = {
         "description": "يجمع مواعيدك القادمة من Google Calendar والبريد غير المقروء من Gmail (المربوطين) لتلخيص يومك.",
         "short": "مواعيدك وبريدك لتلخيص اليوم",
     },
+    "save_skill": {
+        "name": "حفظ مهارة",
+        "badge": "تتطلب موافقة",
+        "description": "يحفظ إجراءً علّمك إياه المستخدم: اسم عربي، متى تُستخدم، خطوات مرتّبة من الأدوات أو نص، وجدولة اختيارية. تُخزَّن مشفّرة محليًا.",
+        "short": "حفظ مهارة جديدة",
+    },
+    "list_skills": {
+        "name": "عرض المهارات",
+        "badge": "قراءة فقط",
+        "description": "يعرض المهارات المحفوظة عند المستخدم مع وصف تشغيلها وجدولتها.",
+        "short": "عرض المهارات المحفوظة",
+    },
+    "run_skill": {
+        "name": "تشغيل مهارة",
+        "badge": "تتطلب موافقة",
+        "description": "يشغّل مهارة محفوظة بالاسم: ينفّذ خطواتها بالترتيب، كل خطوة أداة بموافقة (أو الكل بموافقة واحدة إذا فعّل المستخدم خيار الموافقة الواحدة).",
+        "short": "تشغيل مهارة محفوظة",
+    },
+    "delete_skill": {
+        "name": "حذف مهارة",
+        "badge": "تتطلب موافقة",
+        "description": "يحذف مهارة محفوظة بالاسم بعد موافقة المستخدم.",
+        "short": "حذف مهارة محفوظة",
+    },
 }
 
 
@@ -362,7 +412,7 @@ DESTRUCTIVE_TOOLS = {
     "run_command", "write_file", "organize_downloads", "draw_overlay", "draw_art",
     "move_mouse", "mouse_click", "type_text", "press_key", "open_url", "open_app",
     "browser", "clipboard", "pdf", "local_model", "run_macro", "remember_fact",
-    "winget", "close_app",
+    "winget", "close_app", "save_skill", "run_skill", "delete_skill",
 }
 
 
@@ -512,6 +562,24 @@ def preview(name, a):
         return "إغلاق البرنامج: %s%s" % (str(a.get("name", "")), " (بالقوة)" if a.get("force") else "")
     if name == "day_brief":
         return "تلخيص اليوم من التقويم والبريد المربوطين"
+    if name == "save_skill":
+        steps = a.get("steps")
+        if isinstance(steps, str):
+            try:
+                steps = json.loads(steps)
+            except Exception:
+                steps = [x for x in steps.splitlines() if x.strip()]
+        n_steps = len(steps) if isinstance(steps, (list, tuple)) else 0
+        return ("حفظ مهارة: %s\nمتى تُستخدم: %s\nالخطوات: %d%s" %
+                (a.get("name", ""), a.get("trigger", ""), n_steps,
+                 ("\nالجدولة: " + str(a.get("schedule"))) if a.get("schedule") else ""))
+    if name == "list_skills":
+        q = str(a.get("query") or "").strip()
+        return "عرض المهارات المحفوظة" + ((" — بحث: " + q) if q else "")
+    if name == "run_skill":
+        return "تشغيل مهارة: " + str(a.get("name", ""))
+    if name == "delete_skill":
+        return "حذف مهارة: " + str(a.get("name", ""))
     try:
         from app import connectors
         if connectors.is_tool(name):
@@ -887,6 +955,79 @@ def _day_brief(ctx=None):
     return "\n\n".join(parts)
 
 
+def _skill_store(ctx):
+    ctx = ctx or {}
+    engine = ctx.get("engine")
+    if engine is not None and getattr(engine, "skills", None) is not None:
+        return engine.skills
+    store = ctx.get("skills")
+    if store is not None:
+        return store
+    from app import skills as skills_mod
+    return skills_mod.SkillsStore()
+
+
+def _skill_tool(name, a, ctx):
+    a = a or {}
+    try:
+        store = _skill_store(ctx)
+    except Exception as e:
+        return "تعذّر الوصول لمخزن المهارات: " + str(e)
+    if name == "save_skill":
+        skill, created = store.save_skill(
+            a.get("name") or "",
+            a.get("trigger") or a.get("when") or "",
+            a.get("steps") or [],
+            a.get("schedule") or "",
+            a.get("enabled", True) is not False,
+        )
+        if not skill:
+            return "اكتب اسم المهارة ووصف متى تُستخدم."
+        n_steps = len(skill.get("steps") or [])
+        head = "حفظت مهارة «%s»" % skill["name"] if created else "حدّثت مهارة «%s»" % skill["name"]
+        return "%s — %d خطوة%s%s." % (
+            head, n_steps,
+            (" — جدولة: " + skill["schedule"]) if skill.get("schedule") else "",
+            "" if skill.get("enabled", True) else " (موقوفة)",
+        )
+    if name == "list_skills":
+        q = str(a.get("query") or "").strip().lower()
+        skills = store.list()
+        if q:
+            skills = [s for s in skills if q in (s.get("name") or "").lower() or q in (s.get("trigger") or "").lower()]
+        if not skills:
+            return "ما فيه مهارات محفوظة بعد. علّمني: «علّمك مهارة: ...» أو احفظ مهمة كمهارة."
+        lines = []
+        for s in skills:
+            state = "مفعّلة" if s.get("enabled") else "موقوفة"
+            lines.append("- %s (%s) — %s%s" % (
+                s.get("name"), state, s.get("trigger") or "",
+                (" — جدولة: " + s.get("schedule")) if s.get("schedule") else ""))
+            for i, st in enumerate(s.get("steps") or [], 1):
+                if st.get("type") == "tool":
+                    lines.append("   %d) أداة: %s" % (i, st.get("name")))
+                else:
+                    lines.append("   %d) نص: %s" % (i, str(st.get("prompt") or "")[:100]))
+        return "\n".join(lines)
+    if name == "run_skill":
+        target = a.get("name") or a.get("id") or ""
+        engine = (ctx or {}).get("engine")
+        if engine is not None and hasattr(engine, "execute_skill_run"):
+            return engine.execute_skill_run(target, ctx)
+        skill = store.get(target)
+        if not skill:
+            return "ما لقيت مهارة باسم: " + str(target)
+        return "تشغيل المهارة متاح من المحادثة فقط."
+    if name == "delete_skill":
+        target = a.get("name") or a.get("id") or ""
+        skill = store.get(target)
+        if not skill:
+            return "ما لقيت مهارة باسم: " + str(target)
+        ok = store.delete(skill.get("id"))
+        return ("حذفت مهارة «%s»." % skill.get("name")) if ok else ("ما قدرت أحذف مهارة «%s»." % skill.get("name"))
+    return "أداة مهارات غير معروفة."
+
+
 def execute(name, a, ctx=None):
     """تنفيذ أداة بعد الموافقة. ctx يحمل memory_store وengine اختياريين."""
     ctx = ctx or {}
@@ -1076,6 +1217,8 @@ def execute(name, a, ctx=None):
             return "نتيجة إغلاق %s:\n%s" % (nm, out[:800])
         if name == "day_brief":
             return _day_brief(ctx)
+        if name in ("save_skill", "list_skills", "run_skill", "delete_skill"):
+            return _skill_tool(name, a, ctx)
         try:
             from app import connectors
             if connectors.is_tool(name):

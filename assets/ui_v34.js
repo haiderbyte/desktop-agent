@@ -57,6 +57,8 @@
       keys: 'البحث التفصيلي بحث research deep' },
     { id: 'learn', label: 'تعلّم', hint: 'احفظ معلومة عنك في الذاكرة', alias: '/learn', icon: 'book',
       keys: 'تعلم تعلّم learn teach memory' },
+    { id: 'skill', label: 'مهارة', hint: 'شغّل مهارة محفوظة أو علّم مهارة جديدة (اكتب /مهارة ثم اسم المهارة)', alias: '/مهارة', icon: 'bulb',
+      keys: 'مهارة مهارات skill skills /مهارة' },
     { id: 'github', label: 'GitHub', hint: 'اربط حساب GitHub', alias: '/github', icon: 'github',
       keys: 'github جيت هاب git' },
     { id: 'shot', label: 'لقطة شاشة', hint: 'التقاط صورة للشاشة', alias: '/shot', icon: 'camera',
@@ -351,6 +353,12 @@
     if (c.id === 'think') { toggleThinking(); return; }
     if (c.id === 'research') { setMode('research', true); return; }
     if (c.id === 'learn') { setMode('learn', true); return; }
+    if (c.id === 'skill') {
+      if (typeof window.DD39OpenSkill === 'function') { window.DD39OpenSkill(); return; }
+      boxEl.value = '/مهارة ';
+      try { boxEl.focus(); } catch(e) {}
+      return;
+    }
     if (c.id === 'github') { openGithubCard(); return; }
     if (c.id === 'shot') { if (typeof window.quickTool === 'function') window.quickTool('screenshot', {}); return; }
     if (c.id === 'summary') { if (typeof window.quickTool === 'function') window.quickTool('session_summary', {minutes: 60}); return; }
@@ -484,7 +492,7 @@
   // تحديث سطر «حول» لرقم النسخة
   var aboutEl = doc.getElementById('aboutText');
   if (aboutEl) {
-    aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 3.8');
+    aboutEl.textContent = aboutEl.textContent.replace(/DazaiDesktop\s+[0-9.]+/, 'DazaiDesktop 3.9');
   }
 
   // تهيئة أولية: الفكرة الثابتة والوضع الافتراضي

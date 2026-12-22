@@ -92,7 +92,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 3.8.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.8.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 3.9.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.9.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -653,7 +653,7 @@ def main():
         st, body = req(port, "GET", "/")
         ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
         check("settings UI has cloudflare account, worker url/auth and default badge",
-              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.8")), st)
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.9")), st)
     finally:
         config.save_config(saved_cfg_cf)
 
@@ -1029,11 +1029,11 @@ def main():
     check("main UI injects v3.7 layer after v3.6",
           "ui_v36.js" in main_ui37 and "ui_v37.js" in main_ui37
           and main_ui37.index("ui_v36.js") < main_ui37.index("ui_v37.js"), st)
-    check("main UI about text bumped to 3.8 and not 3.7",
-          "DazaiDesktop 3.8" in main_ui37 and "DazaiDesktop 3.7" not in main_ui37, st)
+    check("main UI about text bumped to 3.9 and not 3.8",
+          "DazaiDesktop 3.9" in main_ui37 and "DazaiDesktop 3.8" not in main_ui37, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 about override bumped to 3.8", st == 200 and "DazaiDesktop 3.8" in v34_text37, st)
+    check("v3.4 about override bumped to 3.9", st == 200 and "DazaiDesktop 3.9" in v34_text37, st)
     st, body = req(port, "GET", "/float")
     float_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v37 after ui_v36",
@@ -1084,6 +1084,291 @@ def main():
     float_38 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("v3.8 float page preloads the three new faces",
           st == 200 and all(x in float_38 for x in ("mascot_think.jpg", "mascot_surprised.jpg", "mascot_laugh.jpg")), st)
+
+    # --- v3.9: ذاكرة الأسلوب «أسلوبي» ---
+    from app import style_memory as style_mod  # noqa: E402
+    st_style_path = os.path.join(TMP_CFG, "style_test.enc")
+    if os.path.exists(st_style_path):
+        os.remove(st_style_path)
+    sm = style_mod.StyleMemoryStore(path=st_style_path)
+    check("v3.9 style memory starts empty", sm.items() == [], sm.items())
+    sm.learn("يا صاحبي وش الأخبار؟ أشي جديد عندك في التطبيق")
+    sm.learn("بدي أعدل التطبيق بسرعة والحين")
+    sm.learn("أحب الردود القصيرة")
+    sm.learn("كود التطبيق فيه مشكلة وش الحل؟")
+    sm.learn("المشروع هذا تطبيق أندرويد جديد")
+    sm.learn("التطبيق يحتاج تحديث")
+    style_items = sm.items()
+    style_texts = [it.get("text") or "" for it in style_items]
+    check("v3.9 style memory learns dialect, preferences and habits",
+          any("لهجة يمنية" in t for t in style_texts)
+          and any("تفضيل صريح" in t for t in style_texts)
+          and any("رسائله قصيرة" in t for t in style_texts),
+          style_texts)
+    check("v3.9 style memory file is saved",
+          os.path.exists(st_style_path) and os.path.getsize(st_style_path) > 0)
+    check("v3.9 style memory dedupes repeated items",
+          len([t for t in style_texts if "لهجة يمنية" in t]) == 1, style_texts)
+    sm2 = style_mod.StyleMemoryStore(path=st_style_path)
+    check("v3.9 style memory round-trip reload keeps items",
+          sorted(it.get("text") or "" for it in sm2.items()) == sorted(style_texts),
+          (sm2.items(), style_texts))
+    first_id = sm2.items()[0]["id"]
+    upd = sm2.update(first_id, "نص معدّل للاختبار")
+    check("v3.9 style memory item can be edited", bool(upd) and upd.get("text") == "نص معدّل للاختبار")
+    check("v3.9 style memory edit persists on reload",
+          style_mod.StyleMemoryStore(path=st_style_path).items()[0]["text"] == "نص معدّل للاختبار")
+    check("v3.9 style memory item can be deleted",
+          sm2.delete(first_id) and len(sm2.items()) == len(style_texts) - 1)
+
+    st, d = req(port, "POST", "/api/style", {"action": "add", "text": "يفضّل الواجهة الداكنة"}, token=tok)
+    check("v3.9 POST /api/style add works",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and any(it.get("text") == "يفضّل الواجهة الداكنة" for it in (d.get("items") or [])), (st, d))
+    style_item_id = next((it.get("id") for it in ((d or {}).get("items") or [])
+                          if it.get("text") == "يفضّل الواجهة الداكنة"), "")
+    st, d = req(port, "POST", "/api/style",
+                {"action": "update", "id": style_item_id, "text": "يفضّل الواجهة الداكنة دايمًا"}, token=tok)
+    check("v3.9 POST /api/style update works",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and any("دايمًا" in (it.get("text") or "") for it in (d.get("items") or [])), (st, d))
+    st, d = req(port, "GET", "/api/style", token=tok)
+    check("v3.9 GET /api/style lists items and requires token",
+          st == 200 and isinstance(d, dict) and isinstance(d.get("items"), list)
+          and req(port, "GET", "/api/style")[0] == 401, (st, d))
+    st, d = req(port, "POST", "/api/style", {"action": "learn_from_chat"}, token=tok)
+    check("v3.9 POST /api/style learn_from_chat returns added items and count",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and isinstance(d.get("added"), list) and isinstance(d.get("count"), int), (st, d))
+    st, d = req(port, "POST", "/api/style", {"action": "delete", "id": style_item_id}, token=tok)
+    check("v3.9 POST /api/style delete removes the item",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and not any(it.get("id") == style_item_id for it in (d.get("items") or [])), (st, d))
+
+    saved_gen_style = providers.generate
+    saved_cfg_style = config.load_config()
+    try:
+        cfg_st = config.load_config()
+        cfg_st["provider"] = "ollama"
+        cfg_st["model"] = "smoke-model"
+        config.save_config(cfg_st)
+        sys_seen = []
+
+        def fake_style_gen(provider, model, messages, tools=None, system="", **kw):
+            sys_seen.append(system or "")
+            return {"text": "أهلاً", "calls": []}
+
+        providers.generate = fake_style_gen
+        st_engine_store = style_mod.StyleMemoryStore(path=os.path.join(TMP_CFG, "style_engine.enc"))
+        st_engine_store.add("يتكلّم بلهجة يمنية: يستخدم «أشي» و«وش»", kind="لهجة")
+        e_style = EngineClass(MemoryStore(), lambda ev: None, style_store=st_engine_store)
+        e_style.chat("بدي أشي جديد يا خي")
+        check("v3.9 style memory is injected into the system prompt",
+              bool(sys_seen) and "[أسلوب المستخدم" in sys_seen[-1]
+              and "يتكلّم بلهجة يمنية" in sys_seen[-1], (sys_seen[-1:] or [""])[0][-240:])
+        check("v3.9 engine auto-learns style from user messages",
+              any(it.get("kind") == "لهجة" and "لهجة يمنية" in (it.get("text") or "")
+                  for it in st_engine_store.items()), st_engine_store.items())
+    finally:
+        providers.generate = saved_gen_style
+        config.save_config(saved_cfg_style)
+
+    # --- v3.9: المهارات (CRUD + المطابقة + التشغيل) ---
+    import time as _time39  # noqa: E402
+    from app import skills as skills_mod  # noqa: E402
+    sk_path = os.path.join(TMP_CFG, "skills_test.enc")
+    if os.path.exists(sk_path):
+        os.remove(sk_path)
+    ks = skills_mod.SkillsStore(path=sk_path)
+    check("v3.9 skills start empty", ks.list() == [], ks.list())
+    sk1, created1 = ks.save_skill("ترتيب التنزيلات", "رتّب تنزيلاتي كل يوم",
+                                  [{"type": "tool", "name": "organize_downloads", "args": {}}],
+                                  schedule="كل يوم 09:00")
+    check("v3.9 skill save creates encrypted store entry",
+          bool(sk1) and created1 is True and bool(sk1.get("id")) and sk1.get("schedule") == "كل يوم 09:00"
+          and os.path.exists(sk_path) and os.path.getsize(sk_path) > 0, sk1)
+    sk2, created2 = ks.save_skill("فحص مجلد", "افحص مجلدي",
+                                  "أداة: list_dir {\"path\": \"%s\"}" % TMP_CFG)
+    check("v3.9 skill accepts string steps and normalizes them",
+          bool(sk2) and created2 is True and sk2["steps"][0]["type"] == "tool"
+          and sk2["steps"][0]["name"] == "list_dir"
+          and sk2["steps"][0]["args"].get("path") == TMP_CFG, (sk2 or {}).get("steps"))
+    reloaded = skills_mod.SkillsStore(path=sk_path)
+    check("v3.9 skills round-trip on reload",
+          sorted(s["name"] for s in reloaded.list()) == sorted(["ترتيب التنزيلات", "فحص مجلد"])
+          and (reloaded.get("ترتيب التنزيلات") or {}).get("steps", [{}])[0].get("name") == "organize_downloads",
+          reloaded.list())
+    m1 = reloaded.match("رتّب تنزيلاتي")
+    m2 = reloaded.match("وش الطقس اليوم")
+    check("v3.9 skill matching finds the right skill and ignores unrelated text",
+          bool(m1) and m1.get("name") == "ترتيب التنزيلات" and m2 is None, (m1, m2))
+    sk_off = reloaded.set_enabled(sk1["id"], False)
+    check("v3.9 skill can be disabled and is skipped by matching",
+          bool(sk_off) and sk_off.get("enabled") is False and reloaded.match("رتّب تنزيلاتي") is None, sk_off)
+    reloaded.set_enabled(sk1["id"], True)
+    check("v3.9 skill schedule parses time and weekday",
+          (skills_mod.parse_schedule("كل يوم 09:30") or {}).get("hour") == 9
+          and (skills_mod.parse_schedule("الجمعة 18:05") or {}).get("weekday") == 4
+          and skills_mod.parse_schedule("بدون وقت") is None,
+          (skills_mod.parse_schedule("كل يوم 09:30"), skills_mod.parse_schedule("الجمعة 18:05")))
+    due_after = reloaded.due_skills(now=_time39.mktime((2026, 12, 22, 10, 0, 0, 0, 0, -1)))
+    due_before = reloaded.due_skills(now=_time39.mktime((2026, 12, 22, 8, 0, 0, 0, 0, -1)))
+    check("v3.9 due_skills returns a scheduled skill after its time only",
+          any(s.get("name") == "ترتيب التنزيلات" for s in due_after)
+          and not any(s.get("name") == "ترتيب التنزيلات" for s in due_before),
+          (due_after, due_before))
+    out_list = tools_mod.execute("list_skills", {}, {"skills": reloaded})
+    check("v3.9 list_skills tool returns saved skills", "فحص مجلد" in out_list, out_list)
+    out_del = tools_mod.execute("delete_skill", {"name": "فحص مجلد"}, {"skills": reloaded})
+    check("v3.9 delete_skill tool removes a skill", "حذفت" in out_del and reloaded.get("فحص مجلد") is None, out_del)
+    check("v3.9 skill delete removes it",
+          reloaded.delete("ترتيب التنزيلات") and reloaded.get("ترتيب التنزيلات") is None)
+
+    check("v3.9 skill tools registered with Arabic meta and approval previews",
+          all(any(t["name"] == n for t in tools_mod.TOOLS)
+              for n in ("save_skill", "list_skills", "run_skill", "delete_skill"))
+          and all(n in tools_mod.TOOL_META for n in ("save_skill", "list_skills", "run_skill", "delete_skill"))
+          and "حفظ مهارة" in tools_mod.preview("save_skill", {"name": "x", "trigger": "y",
+                                                              "steps": [{"type": "tool", "name": "list_dir"}]})
+          and "تشغيل مهارة: x" in tools_mod.preview("run_skill", {"name": "x"})
+          and "حذف مهارة: x" in tools_mod.preview("delete_skill", {"name": "x"})
+          and "run_skill" in tools_mod.DESTRUCTIVE_TOOLS
+          and "save_skill" in tools_mod.DESTRUCTIVE_TOOLS
+          and "list_skills" not in tools_mod.DESTRUCTIVE_TOOLS,
+          sorted(tools_mod.TOOL_NAMES))
+
+    saved_gen_skill = providers.generate
+    saved_cfg_skill = config.load_config()
+    try:
+        cfg_sk = config.load_config()
+        cfg_sk["provider"] = "ollama"
+        cfg_sk["model"] = "smoke-model"
+        cfg_sk["skill_single_approval"] = False
+        config.save_config(cfg_sk)
+        sk_store_a = skills_mod.SkillsStore(path=os.path.join(TMP_CFG, "skills_engine_a.enc"))
+        sk_store_a.save_skill("فحص مجلد", "افحص مجلدي",
+                              [{"type": "tool", "name": "list_dir", "args": {"path": TMP_CFG}}])
+        providers.generate = lambda *a_, **k_: {"text": "خلصت الفحص", "calls": []}
+        e_sk = EngineClass(MemoryStore(), lambda ev: None, skills_store=sk_store_a)
+        r_sk = e_sk.chat("افحص مجلدي")
+        check("v3.9 matching skill queues one run_skill approval",
+              isinstance(r_sk, dict) and len(r_sk.get("pending") or []) == 1
+              and r_sk["pending"][0]["name"] == "run_skill"
+              and "فحص مجلد" in (r_sk["pending"][0].get("preview") or ""), r_sk)
+        cid_sk = r_sk["pending"][0]["id"]
+        r_sk2 = e_sk.resolve({cid_sk: True})
+        check("v3.9 per-step mode queues the skill's tool step for its own approval",
+              isinstance(r_sk2, dict) and len(r_sk2.get("pending") or []) == 1
+              and r_sk2["pending"][0]["name"] == "list_dir", r_sk2)
+        cid_step = r_sk2["pending"][0]["id"]
+        r_sk3 = e_sk.resolve({cid_step: True})
+        step_ok = any(t.get("name") == "list_dir" and t.get("approved") for t in (r_sk3.get("tools") or []))
+        check("v3.9 approving the step runs it and returns the final reply",
+              isinstance(r_sk3, dict) and step_ok and not r_sk3.get("pending")
+              and r_sk3.get("reply") == "خلصت الفحص", r_sk3)
+        check("v3.9 skill run recorded last_run and runs count",
+              (sk_store_a.get("فحص مجلد") or {}).get("runs") == 1, sk_store_a.get("فحص مجلد"))
+
+        cfg_sk2 = config.load_config()
+        cfg_sk2["skill_single_approval"] = True
+        config.save_config(cfg_sk2)
+        sk_store_b = skills_mod.SkillsStore(path=os.path.join(TMP_CFG, "skills_engine_b.enc"))
+        sk_store_b.save_skill("فحص مجلد", "افحص مجلدي",
+                              [{"type": "tool", "name": "list_dir", "args": {"path": TMP_CFG}}])
+        providers.generate = lambda *a_, **k_: {"text": "تم بموافقة واحدة", "calls": []}
+        e_sk2 = EngineClass(MemoryStore(), lambda ev: None, skills_store=sk_store_b)
+        r_one = e_sk2.chat("افحص مجلدي")
+        cid_one = r_one["pending"][0]["id"]
+        r_one2 = e_sk2.resolve({cid_one: True})
+        check("v3.9 single-approval mode runs the whole skill after one approval",
+              isinstance(r_one2, dict) and not r_one2.get("pending")
+              and r_one2.get("reply") == "تم بموافقة واحدة"
+              and any(t.get("name") == "run_skill" and "المهارة «فحص مجلد»" in (t.get("result") or "")
+                      and "DazaiDesktop" in (t.get("result") or "")
+                      for t in (r_one2.get("tools") or [])), r_one2)
+    finally:
+        providers.generate = saved_gen_skill
+        config.save_config(saved_cfg_skill)
+
+    st, d = req(port, "GET", "/api/skills", token=tok)
+    check("v3.9 GET /api/skills lists skills and requires token",
+          st == 200 and isinstance(d, dict) and isinstance(d.get("skills"), list)
+          and "single_approval" in d and req(port, "GET", "/api/skills")[0] == 401, (st, d))
+    st, d = req(port, "POST", "/api/skills",
+                {"action": "save", "name": "مهارة اختبار", "trigger": "افحص اختبار",
+                 "steps": [{"type": "tool", "name": "list_dir", "args": {"path": TMP_CFG}}]}, token=tok)
+    check("v3.9 POST /api/skills save works",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and any(s.get("name") == "مهارة اختبار" for s in (d.get("skills") or [])), (st, d))
+    test_skill_id = next((s.get("id") for s in ((d or {}).get("skills") or [])
+                          if s.get("name") == "مهارة اختبار"), "")
+    st, d = req(port, "POST", "/api/skills", {"action": "toggle", "id": test_skill_id, "enabled": False}, token=tok)
+    check("v3.9 POST /api/skills toggle disables the skill",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and any(s.get("id") == test_skill_id and s.get("enabled") is False for s in (d.get("skills") or [])),
+          (st, d))
+    st, d = req(port, "POST", "/api/skills", {"action": "run", "name": "مهارة اختبار"}, token=tok)
+    check("v3.9 disabled skill cannot be run",
+          st == 200 and isinstance(d, dict) and d.get("ok") is False and d.get("error"), (st, d))
+    req(port, "POST", "/api/skills", {"action": "toggle", "id": test_skill_id, "enabled": True}, token=tok)
+    st, d = req(port, "POST", "/api/skills", {"action": "run", "name": "مهارة اختبار"}, token=tok)
+    check("v3.9 POST /api/skills run queues run_skill pending approval",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and len(d.get("pending") or []) == 1 and d["pending"][0]["name"] == "run_skill", (st, d))
+    server.APP.engine.pending.clear()
+    server.APP.engine.pending_order = []
+    st, d = req(port, "POST", "/api/skills", {"action": "delete", "id": test_skill_id}, token=tok)
+    check("v3.9 POST /api/skills delete removes the skill",
+          st == 200 and isinstance(d, dict) and d.get("ok") is True
+          and not any(s.get("id") == test_skill_id for s in (d.get("skills") or [])), (st, d))
+
+    cfg_v39 = config.load_config()
+    check("v3.9 config defaults skill single approval and sound events off",
+          cfg_v39.get("skill_single_approval") is False and cfg_v39.get("sound_events") is False,
+          {k: cfg_v39.get(k) for k in ("skill_single_approval", "sound_events")})
+    st, d = req(port, "POST", "/api/config",
+                {"skill_single_approval": True, "sound_events": True}, token=tok)
+    cfg_v39b = config.load_config()
+    check("v3.9 POST /api/config saves skill single approval and sound events",
+          st == 200 and cfg_v39b.get("skill_single_approval") is True
+          and cfg_v39b.get("sound_events") is True,
+          (st, cfg_v39b.get("skill_single_approval"), cfg_v39b.get("sound_events")))
+    req(port, "POST", "/api/config", {"skill_single_approval": False, "sound_events": False}, token=tok)
+
+    # --- v3.9: طبقة الواجهة (مكان حي، أسلوبي، المهارات، /مهارة) ---
+    st, body = req(port, "GET", "/assets/ui_v39.js")
+    v39_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v3.9 UI layer served (living room, style memory, skills)",
+          st == 200 and all(x in v39_text for x in
+                            ("dd39-daypart", "dd39Idle", "dd39-blink", "dd39TabIn",
+                             "prefers-reduced-motion", "sound_events", "optSoundEvents",
+                             "optSkillSingle", "stylePage", "styleList", "styleLearn",
+                             "تعلّم من هذه المحادثة", "skillsPage", "skillsList",
+                             "شغّل المهارة بموافقة واحدة", "/مهارة", "/api/style",
+                             "/api/skills", "IS_FLOAT")), st)
+    check("v3.9 living UI animations use transform/opacity only",
+          "transform:" in v39_text and "opacity:" in v39_text
+          and "@keyframes dd39Idle" in v39_text and "@keyframes dd39Blink" in v39_text
+          and "translateY" in v39_text and "scaleY" in v39_text, "missing idle/blink")
+    st, body = req(port, "GET", "/")
+    main_ui39 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("main UI injects v3.9 layer after v3.7",
+          "ui_v37.js" in main_ui39 and "ui_v39.js" in main_ui39
+          and main_ui39.index("ui_v37.js") < main_ui39.index("ui_v39.js"), st)
+    check("main UI about text bumped to 3.9",
+          "DazaiDesktop 3.9" in main_ui39 and "DazaiDesktop 3.8" not in main_ui39, st)
+    st, body = req(port, "GET", "/assets/ui_v34.js")
+    v34_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v3.4 slash menu includes the /مهارة command and version 3.9",
+          st == 200 and "/مهارة" in v34_39 and "DazaiDesktop 3.9" in v34_39, st)
+    st, body = req(port, "GET", "/float")
+    float_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("/float loads ui_v39 after ui_v37",
+          st == 200 and "ui_v39.js" in float_39 and float_39.index("ui_v37.js") < float_39.index("ui_v39.js"), st)
+    st, d = req(port, "GET", "/api/tools", token=tok)
+    names39 = [t.get("name") for t in ((d or {}).get("tools") or [])]
+    check("tools catalogue includes the skill tools",
+          all(x in names39 for x in ("save_skill", "list_skills", "run_skill", "delete_skill")), names39)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

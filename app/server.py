@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from app import connectors, local_models, monitor, proactive, providers, tools
 from app import desktop
 from app import memory as memory_mod
+from app import skills as skills_mod
+from app import style_memory as style_mod
 from app.browser import BROWSER
 from app.clipboard import start_clipboard_watcher
 from app.config import (ASSETS_DIR, CFG_DIR, FLOAT_FILE, UI_FILE, USER_HOME, asset_path,
@@ -23,7 +25,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.8.0"
+VERSION = "3.9.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -145,11 +147,19 @@ def _vault_reset():
 class AppContext:
     def __init__(self):
         self.memory = MemoryStore()
+        try:
+            self.style = style_mod.StyleMemoryStore()
+        except Exception:
+            self.style = None
+        try:
+            self.skills = skills_mod.SkillsStore()
+        except Exception:
+            self.skills = None
         self.lock = threading.Lock()
         self.events = []
         self.terminal = []
         self.event_id = 0
-        self.engine = Engine(self.memory, self.emit)
+        self.engine = Engine(self.memory, self.emit, style_store=self.style, skills_store=self.skills)
         self.telegram = TelegramBot(self.engine, self.emit)
         cfg = load_config()
         self.locked = bool((cfg.get("vault") or {}).get("enabled"))
@@ -227,6 +237,21 @@ class AppContext:
 
         threading.Thread(target=proactive_loop, daemon=True).start()
 
+        def skills_loop():
+            while True:
+                time.sleep(30)
+                try:
+                    if self.locked or self.skills is None:
+                        continue
+                    for sk in self.skills.due_skills():
+                        res = self.engine.queue_tool("run_skill", {"name": sk.get("name")})
+                        self.after_engine_result(res)
+                        self.skills.mark_scheduled(sk.get("id"))
+                except Exception:
+                    pass
+
+        threading.Thread(target=skills_loop, daemon=True).start()
+
         def clip_cfg():
             cfg = load_config()
             return bool(cfg.get("clipboard_watch", True)) and not self.locked
@@ -267,6 +292,10 @@ def _allowed_image_path(path):
     except Exception:
         pass
     return None
+
+
+def app_trigger(body):
+    return str((body or {}).get("trigger") or (body or {}).get("when") or "")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -379,6 +408,8 @@ class Handler(BaseHTTPRequestHandler):
             "float_window": bool(getattr(APP, "float_window", False)),
             "window_control": callable(getattr(APP, "window_action", None)),
             "transcribe_ready": bool(providers.cloudflare_configured(cfg)),
+            "style_items": len(APP.style.items()) if APP.style is not None else 0,
+            "skills_count": len(APP.skills.list()) if APP.skills is not None else 0,
         }
 
     # ---------------- GET ----------------
@@ -401,6 +432,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra_tag += '\n<script src="/assets/ui_v34.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v36.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v37.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v39.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
@@ -463,6 +495,15 @@ class Handler(BaseHTTPRequestHandler):
             if not self._guard():
                 return
             return self._json({"facts": APP.memory.facts(), "name": APP.memory.name})
+        if path == "/api/style":
+            if not self._guard():
+                return
+            return self._json({"items": APP.style.items() if APP.style is not None else []})
+        if path == "/api/skills":
+            if not self._guard():
+                return
+            return self._json({"skills": APP.skills.list() if APP.skills is not None else [],
+                               "single_approval": bool(load_config().get("skill_single_approval"))})
         if path == "/api/file":
             if not self._guard():
                 return
@@ -555,6 +596,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"result": res})
         if path == "/api/memory":
             return self._memory(body)
+        if path == "/api/style":
+            return self._style(body)
+        if path == "/api/skills":
+            return self._skills(body)
         if path == "/api/local":
             return self._local(body)
         if path == "/api/telegram":
@@ -621,7 +666,8 @@ class Handler(BaseHTTPRequestHandler):
         before_muted = bool(cfg.get("wake_muted"))
         for k in ("provider", "model", "theme", "allow_mouse", "persona", "voice_reply",
                   "monitor", "clipboard_watch", "wake_word", "wake_muted", "downloads_watch",
-                  "tray", "proactive", "proactive_interval", "gaming_mode", "macros"):
+                  "tray", "proactive", "proactive_interval", "gaming_mode",
+                  "skill_single_approval", "sound_events", "macros"):
             if k in body:
                 cfg[k] = body[k]
         try:
@@ -631,6 +677,8 @@ class Handler(BaseHTTPRequestHandler):
         cfg["proactive_interval"] = pi if pi in (30, 60, 120) else 60
         cfg["proactive"] = bool(cfg.get("proactive", False))
         cfg["gaming_mode"] = bool(cfg.get("gaming_mode", False))
+        cfg["skill_single_approval"] = bool(cfg.get("skill_single_approval", False))
+        cfg["sound_events"] = bool(cfg.get("sound_events", False))
         if "default_provider" in body:
             dp = str(body.get("default_provider") or "").strip()
             if dp == "" or dp in providers.PROVIDERS:
@@ -767,6 +815,73 @@ class Handler(BaseHTTPRequestHandler):
             APP.memory.set_name(body.get("name") or "")
             return self._json({"ok": True, "name": APP.memory.name})
         return self._json({"error": "إجراء غير معروف"})
+
+    def _style(self, body):
+        if APP.style is None:
+            return self._json({"error": "ذاكرة الأسلوب غير متاحة الآن."})
+        action = str(body.get("action") or "").strip()
+        if action == "add":
+            item = APP.style.add(body.get("text") or "", kind=body.get("kind") or "fact", source="user")
+            if not item:
+                return self._json({"ok": False, "error": "اكتب شيًا صحيحًا (3 أحرف على الأقل)."}, 400)
+            return self._json({"ok": True, "item": item, "items": APP.style.items()})
+        if action == "update":
+            item = APP.style.update(str(body.get("id") or ""), body.get("text") or "")
+            if not item:
+                return self._json({"ok": False, "error": "ما لقيت العنصر أو النص قصير."}, 400)
+            return self._json({"ok": True, "item": item, "items": APP.style.items()})
+        if action == "delete":
+            ok = APP.style.delete(str(body.get("id") or ""))
+            return self._json({"ok": ok, "items": APP.style.items()})
+        if action == "clear":
+            APP.style.clear()
+            return self._json({"ok": True, "items": []})
+        if action in ("learn_from_chat", "learn", "learn_from_conversation"):
+            added = []
+            try:
+                added = APP.style.learn_from_history(APP.engine.history)
+            except Exception:
+                added = []
+            return self._json({"ok": True, "added": added, "count": len(added),
+                               "items": APP.style.items()})
+        return self._json({"error": "إجراء غير معروف"}, 400)
+
+    def _skills(self, body):
+        if APP.skills is None:
+            return self._json({"error": "مخزن المهارات غير متاح الآن."})
+        action = str(body.get("action") or "").strip()
+        if action == "save":
+            skill, created = APP.skills.save_skill(
+                body.get("name") or "", body.get("trigger") or app_trigger(body),
+                body.get("steps") or [], body.get("schedule") or "",
+                body.get("enabled", True) is not False,
+            )
+            if not skill:
+                return self._json({"ok": False, "error": "اكتب اسم المهارة ووصف متى تُستخدم."}, 400)
+            return self._json({"ok": True, "created": created, "skill": skill,
+                               "skills": APP.skills.list()})
+        if action == "delete":
+            target = str(body.get("id") or body.get("name") or "").strip()
+            ok = APP.skills.delete(target)
+            return self._json({"ok": ok, "skills": APP.skills.list()})
+        if action == "toggle":
+            target = str(body.get("id") or body.get("name") or "").strip()
+            skill = APP.skills.set_enabled(target, bool(body.get("enabled")))
+            return self._json({"ok": skill is not None, "skill": skill,
+                               "skills": APP.skills.list()})
+        if action == "run":
+            target = str(body.get("id") or body.get("name") or "").strip()
+            skill = APP.skills.get(target)
+            if not skill:
+                return self._json({"ok": False, "error": "ما لقيت مهارة باسم: " + target})
+            if not skill.get("enabled"):
+                return self._json({"ok": False, "error": "المهارة «%s» موقوفة — شغّلها أولًا." % skill.get("name")})
+            res = APP.engine.queue_tool("run_skill", {"name": skill.get("name")})
+            APP.after_engine_result(res)
+            res = dict(res or {})
+            res["ok"] = True
+            return self._json(res)
+        return self._json({"error": "إجراء غير معروف"}, 400)
 
     def _vault(self, body):
         action = body.get("action") or ""

@@ -10,6 +10,8 @@ import uuid
 
 from app import connectors, desktop, pdf_tools, providers, tools
 from app import memory as memory_mod
+from app import skills as skills_mod
+from app import style_memory as style_mod
 from app.config import load_config
 
 SYSTEM_PROMPT = (
@@ -31,6 +33,8 @@ SYSTEM_PROMPT = (
     "- شرح الشاشة: إذا قال «اشرح لي الشاشة» أو «وش هذا الخطأ» استخدم read_screen واشرح النتيجة ببساطة.\n"
     "- التنزيلات: إذا قال «رتّب التنزيلات» استخدم organize_downloads.\n"
     "- الاقتراحات الاستباقية: قد تصلك رسالة من بطاقة «سويه» فيها اقتراح مساعدة؛ نفّذ الطلب بالأدوات المناسبة مع موافقة المستخدم كالمعتاد.\n"
+    "- أسلوب المستخدم: طابقه في ردودك القصيرة (اللهجة، الكلمات، الطول) حسب قسم [أسلوب المستخدم] إذا كان موجودًا، ولا تسرد هذه الحقائق عليه.\n"
+    "- المهارات: إذا فيه مهارة محفوظة تطابق طلب المستخدم استخدم run_skill لتشغيلها بدل تنفيذها يدويًا، ولما يقول «علّمك مهارة: ...» أو «احفظ هذا كمهارة» استخدم save_skill، ويمكنك عرضها بـlist_skills وحذفها بـdelete_skill.\n"
 )
 
 GREETING_WORDS = {
@@ -79,9 +83,17 @@ ALLOWED_MODES = tuple(MODE_PROMPTS)
 
 
 class Engine:
-    def __init__(self, memory_store, emit):
+    def __init__(self, memory_store, emit, style_store=None, skills_store=None):
         self.mem = memory_store
         self.emit = emit
+        try:
+            self.style = style_store if style_store is not None else style_mod.StyleMemoryStore()
+        except Exception:
+            self.style = style_store
+        try:
+            self.skills = skills_store if skills_store is not None else skills_mod.SkillsStore()
+        except Exception:
+            self.skills = skills_store
         self.lock = threading.RLock()
         self.history, self.summary = memory_mod.load_session()
         self.pending = {}
@@ -319,6 +331,18 @@ class Engine:
         mem_ctx = self.mem.system_context()
         if mem_ctx:
             parts.append("\n[ذاكرة عن المستخدم]\n" + mem_ctx)
+        try:
+            style_ctx = self.style.system_context() if self.style is not None else ""
+        except Exception:
+            style_ctx = ""
+        if style_ctx:
+            parts.append("\n[أسلوب المستخدم — طابقه في ردودك]\n" + style_ctx)
+        try:
+            skills_ctx = self.skills.context_prompt() if self.skills is not None else ""
+        except Exception:
+            skills_ctx = ""
+        if skills_ctx:
+            parts.append("\n" + skills_ctx)
         if self.summary:
             parts.append("\n[ملخص المحادثة السابقة]\n" + self.summary)
         now = time.strftime("%Y-%m-%d %H:%M")
@@ -409,7 +433,14 @@ class Engine:
                 return {"reply": "اكتب شيئًا أو أرفق ملفًا.", "pending": [], "expression": "happy", "tools": [], "activity": []}
             text, images = self._ingest_files(text, files)
             self.mem.learn(text)
-            if self._is_greeting(text) and not images and not modes:
+            is_greeting = self._is_greeting(text) and not images and not modes
+            if not is_greeting:
+                try:
+                    if self.style is not None:
+                        self.style.learn(text, "user")
+                except Exception:
+                    pass
+            if is_greeting:
                 reply = self._greeting_reply()
                 self.history.append({"role": "user", "text": text})
                 self.history.append({"role": "assistant", "text": reply})
@@ -421,6 +452,16 @@ class Engine:
             if images:
                 entry["images"] = images
             self.history.append(entry)
+            # مهارة محفوظة تطابق الطلب: نعرض تشغيلها ببطاقة موافقة قبل أي تنفيذ
+            matched_skill = None
+            if not modes and not images and text and self.skills is not None:
+                try:
+                    matched_skill = self.skills.match(text)
+                except Exception:
+                    matched_skill = None
+            if matched_skill:
+                self._save()
+                return self._offer_skill(matched_skill)
             cfg = load_config()
             self._maybe_compact(cfg)
             self._act("thinking", "يفكّر بعمق…" if "thinking" in modes else "يفكّر…")
@@ -452,6 +493,7 @@ class Engine:
                     self._act("run", run_label, name=item["name"], name_ar=name_ar)
                     self._live("tool", "أنجز: %s" % name_ar)
                     ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
+                           "skills": self.skills, "style": self.style,
                            "allow_mouse": bool(load_config().get("allow_mouse", True))}
                     mouse_tool = item["name"] in ("move_mouse", "mouse_click", "draw_art")
                     if mouse_tool:
@@ -484,6 +526,8 @@ class Engine:
                 if item.get("quick"):
                     quick_results.append((item, approved, result))
             self.pending_order = [c for c in self.pending_order if c in self.pending]
+            # خطوات أداة جديدة قد تُضاف أثناء التنفيذ (مثل مهارة تحتاج موافقة لكل خطوة)
+            remaining = list(self.pending_order)
             if remaining:
                 pend_out = []
                 for cid in remaining:
@@ -542,6 +586,147 @@ class Engine:
                                                      "desc": item.get("desc") or "",
                                                      "destructive": bool(item.get("destructive"))}],
                                         "expression": "thinking"})
+
+    # ---------- المهارات ----------
+    def _skill_pending_payload(self, pending_ids):
+        out = []
+        for cid in pending_ids:
+            it = self.pending.get(cid)
+            if not it:
+                continue
+            out.append({"id": cid, "name": it["name"], "name_ar": tools.tool_name_ar(it["name"]),
+                        "short": tools.tool_short(it["name"]), "preview": it["preview"],
+                        "desc": it.get("desc") or tools.tool_desc(it["name"]),
+                        "destructive": bool(it.get("destructive"))})
+        return out
+
+    def _offer_skill(self, skill):
+        """يعرض تشغيل مهارة مطابقة ببطاقة موافقة (موافقة واحدة للتشغيل)."""
+        cid = "call_" + uuid.uuid4().hex[:10]
+        args = {"name": skill.get("name")}
+        item = {"id": cid, "name": "run_skill", "args": args,
+                "preview": tools.preview("run_skill", args), "desc": tools.tool_desc("run_skill"),
+                "destructive": tools.is_destructive("run_skill"), "quick": False,
+                "skill": skill.get("id")}
+        self.pending[cid] = item
+        self.pending_order.append(cid)
+        self.history.append({"role": "assistant", "text": "",
+                             "calls": [{"id": cid, "name": "run_skill", "args": args}]})
+        name_ar = tools.tool_name_ar("run_skill")
+        short = tools.tool_short("run_skill")
+        self._act("thinking", "لقيت مهارة مطابقة: «%s»" % skill.get("name"))
+        self._act("tool", "فتح أداة: %s — %s" % (name_ar, short), name="run_skill", name_ar=name_ar)
+        self._live("tool", "أنجز: %s" % name_ar)
+        try:
+            self.emit({"type": "approval_needed", "count": 1})
+        except Exception:
+            pass
+        reply = "عندي مهارة «%s»: %s — أشغّلها؟" % (skill.get("name"), skill.get("trigger") or "")
+        return self._with_activity({"reply": reply,
+                                    "pending": self._skill_pending_payload([cid]),
+                                    "expression": "thinking", "tools": []})
+
+    def _run_skill_prompt(self, prompt):
+        cfg, err = self._cfg_or_error()
+        if err:
+            return "تعذّر تشغيل الخطوة النصية: " + err
+        try:
+            prov = cfg.get("provider")
+            res = providers.generate(
+                prov, cfg.get("model"),
+                [{"role": "user", "text": prompt}],
+                tools=None,
+                system="أنت تنفّذ خطوة من مهارة علّمها المستخدم لمساعده. نفّذ المطلوب وأعطِ نتيجة قصيرة بالعربية بدون إيموجي.",
+                key=providers.get_key(cfg, prov),
+                base=providers.get_base(cfg, prov),
+                headers=providers.auth_headers(cfg, prov),
+            )
+            return (res.get("text") or "").strip() or "تم."
+        except Exception as e:
+            return "تعذّرت الخطوة النصية: " + str(e)[:160]
+
+    def execute_skill_run(self, name, ctx=None):
+        """تنفيذ خطوات مهارة: بموافقة واحدة على الكل، أو موافقة لكل خطوة أداة."""
+        skill = None
+        if self.skills is not None:
+            try:
+                skill = self.skills.get(name)
+            except Exception:
+                skill = None
+        if not skill:
+            return "ما لقيت مهارة باسم: " + str(name)
+        if not skill.get("enabled"):
+            return "المهارة «%s» موقوفة — شغّلها من صفحة «المهارات» أولًا." % skill.get("name")
+        steps = skill.get("steps") or []
+        if not steps:
+            return "المهارة «%s» ما فيها خطوات." % skill.get("name")
+        cfg = load_config()
+        single = bool(cfg.get("skill_single_approval"))
+        base_ctx = {"memory": self.mem, "engine": self, "emit": self.emit,
+                    "skills": self.skills, "style": self.style,
+                    "allow_mouse": bool(cfg.get("allow_mouse", True))}
+        out_lines = []
+        queued = []
+        for idx, step in enumerate(steps, 1):
+            stype = step.get("type")
+            if stype == "prompt":
+                prompt = str(step.get("prompt") or "").strip()
+                if not prompt:
+                    continue
+                txt = self._run_skill_prompt(prompt)
+                out_lines.append("%d) %s" % (idx, txt[:400]))
+            elif stype == "tool":
+                tname = str(step.get("name") or step.get("tool") or "").strip()
+                targs = step.get("args") if isinstance(step.get("args"), dict) else {}
+                if not tname:
+                    continue
+                if tname not in tools.TOOL_NAMES and not connectors.has_tool(cfg, tname):
+                    out_lines.append("%d) أداة غير معروفة: %s" % (idx, tname))
+                    continue
+                if single:
+                    mouse_tool = tname in ("move_mouse", "mouse_click", "draw_art")
+                    if mouse_tool:
+                        desktop.STATE.begin_task(
+                            lambda reason, self=self: self.emit({"type": "notice", "text": reason}))
+                    try:
+                        res = tools.execute(tname, targs, base_ctx)
+                    except Exception as e:
+                        res = "تعذّر تنفيذ الأمر: " + str(e)
+                    finally:
+                        if mouse_tool:
+                            desktop.STATE.end_task()
+                    name_ar = tools.tool_name_ar(tname)
+                    self.activity.append({"stage": "run", "text": "ينفّذ %s…" % name_ar})
+                    out_lines.append("%d) %s: %s" % (idx, name_ar, str(res).replace("\n", " ")[:300]))
+                else:
+                    cid = "call_" + uuid.uuid4().hex[:10]
+                    item = {"id": cid, "name": tname, "args": targs,
+                            "preview": tools.preview(tname, targs), "desc": tools.tool_desc(tname),
+                            "destructive": tools.is_destructive(tname), "quick": False,
+                            "skill": skill.get("id")}
+                    self.pending[cid] = item
+                    self.pending_order.append(cid)
+                    queued.append({"id": cid, "name": tname, "args": targs})
+        if queued:
+            self.history.append({"role": "assistant", "text": "", "calls": queued})
+            try:
+                self.emit({"type": "approval_needed", "count": len(queued)})
+            except Exception:
+                pass
+        try:
+            if self.skills is not None:
+                self.skills.mark_run(skill.get("id"))
+        except Exception:
+            pass
+        head = "المهارة «%s»" % skill.get("name")
+        if queued and not single:
+            msg = head + " بانتظار موافقتك على %d خطوة أداة (موافقة لكل خطوة)." % len(queued)
+            if out_lines:
+                msg += "\n" + "\n".join(out_lines)
+            return msg
+        if out_lines:
+            return head + ":\n" + "\n".join(out_lines)
+        return head + ": ما فيه خطوات تنفّذ."
 
     def stop(self):
         with self.lock:

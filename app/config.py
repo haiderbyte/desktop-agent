@@ -54,6 +54,8 @@ DEFAULT_CONFIG = {
     "proactive": False,
     "proactive_interval": 60,
     "gaming_mode": False,
+    "skill_single_approval": False,
+    "sound_events": False,
     "macros": [],
     "connectors": {},
 }
