@@ -33,6 +33,9 @@ DEFAULT_CONFIG = {
     "provider": "gemini",
     "model": "",
     "keys": {},
+    "default_provider": "",
+    "cloudflare": {"account_id": "", "model": ""},
+    "worker": {"url": "", "auth_mode": "bearer", "model": "", "token": ""},
     "base_urls": {"custom": ""},
     "custom_models": {},
     "theme": "dazai",
@@ -188,6 +191,15 @@ def load_config():
             if val and str(pid) not in keys:
                 keys[str(pid)] = str(val)
         cfg["keys"] = keys
+        worker = dict(cfg.get("worker") or {})
+        wtoken = str(sec.get("worker_token") or "").strip()
+        legacy_worker_token = str((data.get("worker") or {}).get("token") or "").strip()
+        if not wtoken and legacy_worker_token:
+            wtoken = legacy_worker_token
+        worker["token"] = wtoken
+        mode = str(worker.get("auth_mode") or "bearer").strip().lower()
+        worker["auth_mode"] = "x-api-key" if mode == "x-api-key" else "bearer"
+        cfg["worker"] = worker
         tg = dict(cfg.get("telegram") or {})
         token = str(sec.get("telegram_token") or "").strip()
         legacy_token = str(((data.get("telegram") or {}).get("token")) or "").strip()
@@ -200,14 +212,17 @@ def load_config():
         if not conns and legacy_conns:
             conns = legacy_conns
         cfg["connectors"] = conns
-        if legacy_keys or legacy_token or legacy_conns:
+        if legacy_keys or legacy_token or legacy_conns or legacy_worker_token:
             # ترحيل: نقل الأسرار من config.json النصي إلى الملف المشفّر
-            _save_secrets({"keys": keys, "telegram_token": token, "connectors": conns})
+            _save_secrets({"keys": keys, "telegram_token": token, "connectors": conns,
+                           "worker_token": wtoken})
             clean = copy.deepcopy(cfg)
             clean.pop("keys", None)
             clean.pop("connectors", None)
             if isinstance(clean.get("telegram"), dict):
                 clean["telegram"]["token"] = ""
+            if isinstance(clean.get("worker"), dict):
+                clean["worker"]["token"] = ""
             _write_config(clean)
         return cfg
 
@@ -221,12 +236,17 @@ def save_config(cfg):
                 keys[str(pid)] = str(val)
         tg_token = str((cfg.get("telegram") or {}).get("token") or "")
         conns = cfg.get("connectors") if isinstance(cfg.get("connectors"), dict) else {}
-        _save_secrets({"keys": keys, "telegram_token": tg_token, "connectors": conns})
+        worker = copy.deepcopy(cfg.get("worker") or {})
+        wtoken = str((worker or {}).get("token") or "")
+        _save_secrets({"keys": keys, "telegram_token": tg_token, "connectors": conns,
+                       "worker_token": wtoken})
         clean = copy.deepcopy(cfg)
         clean.pop("keys", None)
         clean.pop("connectors", None)
         if isinstance(clean.get("telegram"), dict):
             clean["telegram"]["token"] = ""
+        if isinstance(clean.get("worker"), dict):
+            clean["worker"]["token"] = ""
         _write_config(clean)
 
 

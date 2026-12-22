@@ -123,7 +123,15 @@ class Engine:
         key = providers.get_key(cfg, prov)
         if not model:
             return None, "اختر نموذجًا أولًا من الإعدادات."
-        if not p.get("optional_key") and not p.get("local") and not key:
+        if prov == "cloudflare":
+            if not providers.cf_account(cfg):
+                return None, "حط معرّف حساب Cloudflare في الإعدادات أولًا."
+            if not key:
+                return None, "حط رمز API الخاص بـCloudflare في الإعدادات أولًا."
+        elif prov == "worker":
+            if not providers.worker_config(cfg)["url"]:
+                return None, "حط رابط الـWorker في الإعدادات أولًا."
+        elif not p.get("optional_key") and not p.get("local") and not key:
             return None, "حط مفتاح %s في الإعدادات أولًا." % (p.get("name") or prov)
         if prov == "custom" and not providers.get_base(cfg, prov):
             return None, "حط رابط المزوّد الخاص في الإعدادات أولًا."
@@ -181,8 +189,22 @@ class Engine:
                 data = base64.b64decode(raw_b64) if raw_b64 else b""
                 if not data:
                     continue
+                audio_exts = (".mp3", ".wav", ".ogg", ".m4a", ".webm", ".flac", ".aac", ".opus", ".mp4a")
                 if mime.startswith("image/"):
                     images.append({"mime": mime, "data": raw_b64})
+                elif mime.startswith("audio/") or name.lower().endswith(audio_exts):
+                    cfg_a = load_config()
+                    if providers.cloudflare_configured(cfg_a):
+                        try:
+                            tr = providers.transcribe_audio(cfg_a, data, mime or "audio/wav")
+                            if tr:
+                                extra.append("[تفريغ التسجيل الصوتي: %s]\n%s" % (name, tr))
+                            else:
+                                extra.append("[تسجيل صوتي: %s — ما طلع منه كلام واضح.]" % name)
+                        except providers.ProviderError as e:
+                            extra.append("[تعذّر تفريغ التسجيل الصوتي %s: %s]" % (name, e))
+                    else:
+                        extra.append("[ملف صوتي: %s — لتحويله لنص فعّل Cloudflare Workers AI (معرّف الحساب ورمز API) من الإعدادات.]" % name)
                 elif mime == "application/pdf" or name.lower().endswith(".pdf"):
                     tmp = os.path.join(tempfile.gettempdir(), "dazai_" + uuid.uuid4().hex[:8] + ".pdf")
                     with open(tmp, "wb") as out:
@@ -245,7 +267,8 @@ class Engine:
                 tools=None,
                 system="أنت تلخّص محادثة سابقة بين مستخدم ومساعده. اكتب ملخصًا مختصرًا بالعربية بدون إيموجي.",
                 key=providers.get_key(cfg, prov),
-                base=providers.get_base(cfg, prov) if prov == "custom" else None,
+                base=providers.get_base(cfg, prov),
+                headers=providers.auth_headers(cfg, prov),
             )
             summary = (res.get("text") or "").strip()
         except Exception:
@@ -300,11 +323,13 @@ class Engine:
             extra_tools = []
         all_tools = list(tools.TOOLS) + extra_tools
         try:
+            prov_cur = cfg.get("provider")
             res = providers.generate(
-                cfg.get("provider"), cfg.get("model"), self.history,
+                prov_cur, cfg.get("model"), self.history,
                 tools=all_tools, system=self._system_text(),
-                key=providers.get_key(cfg, cfg.get("provider")),
-                base=providers.get_base(cfg, "custom") if cfg.get("provider") == "custom" else None,
+                key=providers.get_key(cfg, prov_cur),
+                base=providers.get_base(cfg, prov_cur),
+                headers=providers.auth_headers(cfg, prov_cur),
             )
         except providers.ProviderError as e:
             self._act("error", "تعذّر إكمال الرد: " + str(e))
@@ -520,12 +545,16 @@ class Engine:
         if err:
             return err
         try:
+            prov_cur = cfg.get("provider")
             res = providers.generate(
-                cfg.get("provider"), cfg.get("model"),
+                prov_cur, cfg.get("model"),
                 [{"role": "user", "text": str(question or "وش ظاهر في الشاشة؟ اشرح الخطأ ببساطة."),
                   "images": [{"mime": "image/png", "data": b64}]}],
                 tools=None,
                 system="أنت تقرأ صورة شاشة كمبيوتر وتشرح للمستخدم بالعربية ببساطة وبدون إيموجي. إذا فيه رسالة خطأ اشرحها واقترح الحل.",
+                key=providers.get_key(cfg, prov_cur),
+                base=providers.get_base(cfg, prov_cur),
+                headers=providers.auth_headers(cfg, prov_cur),
             )
             return (res.get("text") or "").strip() or "ما قدرت أقرأ الشاشة."
         except providers.ProviderError as e:

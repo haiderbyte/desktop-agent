@@ -92,7 +92,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 3.4.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.4.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 3.5.0", st == 200 and isinstance(d, dict) and d.get("version") == "3.5.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -436,6 +436,226 @@ def main():
               st == 200 and captured_mode.get("mode") == "draw", (st, d, captured_mode))
     finally:
         server.APP.engine.chat = orig_chat_api
+
+    # --- Cloudflare Workers AI والـWorker الخاص وتفريغ الصوت ---
+    check("cloudflare and worker providers are registered",
+          "cloudflare" in providers.PROVIDERS and "worker" in providers.PROVIDERS, sorted(providers.PROVIDERS))
+    pub = providers.public_providers()
+    check("cloudflare flags account field and worker flags url field",
+          pub.get("cloudflare", {}).get("needs_account") is True
+          and pub.get("worker", {}).get("needs_url") is True, pub.get("cloudflare"))
+    check("default provider is gemini without cloudflare/worker config",
+          providers.default_provider({"provider": "gemini"}) == "gemini")
+    cf_cfg_test = {"cloudflare": {"account_id": "acc123"}, "keys": {"cloudflare": "cf-tok"}}
+    check("default provider becomes cloudflare when configured",
+          providers.default_provider(cf_cfg_test) == "cloudflare")
+    w_cfg_test = {"worker": {"url": "https://w.example.workers.dev/v1", "token": "t"}}
+    check("default provider becomes worker when only worker is configured",
+          providers.default_provider(w_cfg_test) == "worker")
+    check("explicit default_provider wins",
+          providers.default_provider({"default_provider": "openrouter"}) == "openrouter")
+
+    sample_cf = {"success": True, "result": [
+        {"id": "@cf/google/gemma-4-26b-a4b-it", "task": {"name": "Text Generation"},
+         "capabilities": ["function calling", "image input"]},
+        {"id": "@cf/baai/bge-m3", "task": {"name": "Text Embeddings"}},
+        {"id": "@cf/meta/llama-chat-nofc", "task": {"name": "Text Generation"}, "capabilities": ["chat"]},
+        {"id": "@cf/stabilityai/stable-diffusion-xl", "task": {"name": "Text-to-Image"}},
+        {"id": "@cf/meta/llama-4-scout-17b-16e-instruct", "task": {"name": "Text Generation"}, "function_calling": True},
+        {"id": "@cf/openai/whisper-large-v3-turbo", "task": {"name": "Automatic Speech Recognition"}},
+    ]}
+    cf_ids = [m["id"] for m in providers.filter_cloudflare_models(sample_cf)]
+    check("cloudflare model filter keeps text-generation + function-calling models only",
+          cf_ids == ["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-4-scout-17b-16e-instruct"], cf_ids)
+    check("curated cloudflare list starts with gemma (tools + images)",
+          providers.CLOUDFLARE_DEFAULT_MODEL == "@cf/google/gemma-4-26b-a4b-it"
+          and providers.CLOUDFLARE_RECOMMENDED[0]["id"] == providers.CLOUDFLARE_DEFAULT_MODEL
+          and providers.CLOUDFLARE_RECOMMENDED[0]["tools"] and providers.CLOUDFLARE_RECOMMENDED[0]["files"])
+
+    saved_req = providers.request_json
+    captured = {}
+
+    def fake_req(url, payload=None, headers=None, timeout=30, provider_name="x"):
+        captured["url"] = url
+        captured["payload"] = payload
+        captured["headers"] = headers or {}
+        return {"choices": [{"message": {"content": "تم"}}]}
+
+    try:
+        providers.request_json = fake_req
+        cf_base = providers.get_base(cf_cfg_test, "cloudflare")
+        res_cf = providers.generate(
+            "cloudflare", "@cf/google/gemma-4-26b-a4b-it",
+            [{"role": "user", "text": "اشرح الصورة", "images": [{"mime": "image/png", "data": "AAAA"}]}],
+            tools=[{"name": "list_dir", "description": "x", "parameters": {"type": "object"}}],
+            system="sys", key="cf-tok", base=cf_base, headers=providers.auth_headers(cf_cfg_test, "cloudflare"))
+        check("cloudflare request goes to the account's OpenAI-compatible chat endpoint",
+              captured.get("url") == "https://api.cloudflare.com/client/v4/accounts/acc123/ai/v1/chat/completions",
+              captured.get("url"))
+        check("cloudflare request sends Bearer token, model and tools",
+              captured.get("headers", {}).get("Authorization") == "Bearer cf-tok"
+              and captured["payload"]["model"] == "@cf/google/gemma-4-26b-a4b-it"
+              and captured["payload"].get("tools"), captured.get("headers"))
+        parts_cf = captured["payload"]["messages"][-1]["content"]
+        check("cloudflare vision sends OpenAI-style image_url data URLs",
+              isinstance(parts_cf, list)
+              and any(pp.get("type") == "image_url" and pp["image_url"]["url"] == "data:image/png;base64,AAAA" for pp in parts_cf),
+              parts_cf)
+        check("cloudflare response text is parsed", res_cf.get("text") == "تم", res_cf)
+
+        w_cfg_test2 = {"worker": {"url": "https://my.workers.dev/v1/", "auth_mode": "x-api-key", "token": "wk-secret"}}
+        captured.clear()
+        providers.generate("worker", "m1", [{"role": "user", "text": "hi"}], tools=None, system="",
+                           key="", base=providers.get_base(w_cfg_test2, "worker"),
+                           headers=providers.auth_headers(w_cfg_test2, "worker"))
+        check("custom worker request uses its url and x-api-key header",
+              captured.get("url") == "https://my.workers.dev/v1/chat/completions"
+              and captured.get("headers", {}).get("x-api-key") == "wk-secret"
+              and "Authorization" not in captured.get("headers", {}), captured.get("headers"))
+        w_cfg_test3 = {"worker": {"url": "https://my.workers.dev/v1", "auth_mode": "bearer", "token": "wk2"}}
+        captured.clear()
+        providers.generate("worker", "m1", [{"role": "user", "text": "hi"}], tools=None, system="",
+                           key="", base=providers.get_base(w_cfg_test3, "worker"),
+                           headers=providers.auth_headers(w_cfg_test3, "worker"))
+        check("custom worker can use Authorization: Bearer instead",
+              captured.get("headers", {}).get("Authorization") == "Bearer wk2", captured.get("headers"))
+    finally:
+        providers.request_json = saved_req
+
+    saved_raw = providers._post_raw
+    captured_raw = {}
+
+    def fake_raw(url, data, headers=None, timeout=120, provider_name="Cloudflare Workers AI"):
+        captured_raw["url"] = url
+        captured_raw["data"] = data
+        captured_raw["headers"] = headers or {}
+        return {"success": True, "result": {"text": "مرحبا من التسجيل"}}
+
+    try:
+        providers._post_raw = fake_raw
+        tr_text = providers.transcribe_audio(cf_cfg_test, b"RIFF-audio-bytes", "audio/wav")
+        check("audio transcription posts audio bytes to whisper-large-v3-turbo",
+              captured_raw.get("url") == "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/openai/whisper-large-v3-turbo"
+              and captured_raw.get("data") == b"RIFF-audio-bytes"
+              and captured_raw.get("headers", {}).get("Authorization") == "Bearer cf-tok", captured_raw.get("url"))
+        check("audio transcription returns the Arabic transcript", tr_text == "مرحبا من التسجيل", tr_text)
+        try:
+            providers.transcribe_audio({}, b"x", "audio/wav")
+            check("audio transcription requires cloudflare config", False)
+        except providers.ProviderError:
+            check("audio transcription requires cloudflare config", True)
+    finally:
+        providers._post_raw = saved_raw
+
+    saved_req2 = providers.request_json
+
+    def fake_401(url, payload=None, headers=None, timeout=30, provider_name="x"):
+        raise providers.ProviderError("مفتاح خاطئ", code=401)
+
+    try:
+        providers.request_json = fake_401
+        st_cf = providers.provider_status(cf_cfg_test, "cloudflare")
+        check("cloudflare status reports wrong token in simple Arabic",
+              st_cf.get("status") == "wrong_token" and "غير صحيح" in st_cf.get("message", ""), st_cf)
+        st_noacc = providers.provider_status({}, "cloudflare")
+        check("cloudflare status reports missing account id",
+              st_noacc.get("status") == "no_account_id", st_noacc)
+    finally:
+        providers.request_json = saved_req2
+
+    saved_cfg_cf = config.load_config()
+    try:
+        cf_secret = "cf-smoke-token-777"
+        st, d = req(port, "POST", "/api/config",
+                    {"cloudflare": {"account_id": "acc-smoke"}, "keys": {"cloudflare": cf_secret}}, token=tok)
+        ok_cfg = (d or {}).get("cfg") if isinstance(d, dict) else {}
+        check("saving cloudflare config preselects it as provider and default",
+              st == 200 and ok_cfg.get("provider") == "cloudflare"
+              and (d or {}).get("default_provider") == "cloudflare",
+              (st, (d or {}).get("default_provider")))
+        check("cloudflare default model is chosen when model is empty",
+              ok_cfg.get("model") == providers.CLOUDFLARE_DEFAULT_MODEL, ok_cfg.get("model"))
+        try:
+            with open(config.CFG_FILE, encoding="utf-8") as f:
+                cfg_text_cf = f.read()
+        except Exception:
+            cfg_text_cf = ""
+        check("cloudflare token stays out of config.json", cf_secret not in cfg_text_cf)
+        check("cloudflare token loads from encrypted store",
+              providers.get_key(config.load_config(), "cloudflare") == cf_secret)
+
+        worker_secret = "wk-smoke-secret-999"
+        st, d = req(port, "POST", "/api/config",
+                    {"provider": "worker", "model": "my-model",
+                     "worker": {"url": "https://smoke.workers.dev/v1", "auth_mode": "x-api-key", "token": worker_secret}},
+                    token=tok)
+        wcfg = ((d or {}).get("cfg") or {}).get("worker", {}) if isinstance(d, dict) else {}
+        try:
+            with open(config.CFG_FILE, encoding="utf-8") as f:
+                cfg_text_w = f.read()
+        except Exception:
+            cfg_text_w = ""
+        check("worker token saved encrypted and never returned to the UI",
+              st == 200 and worker_secret not in cfg_text_w
+              and wcfg.get("has_token") is True and wcfg.get("token") == ""
+              and config.load_config()["worker"].get("token") == worker_secret,
+              wcfg)
+        st, d = req(port, "GET", "/api/state", token=tok)
+        check("state hides worker token", worker_secret not in json.dumps(d, ensure_ascii=False))
+        check("state reports default provider",
+              isinstance(d, dict) and d.get("default_provider") == "cloudflare", (d or {}).get("default_provider"))
+
+        saved_req3 = providers.request_json
+        try:
+            providers.request_json = fake_401
+            st, d = req(port, "POST", "/api/provider_status", {"provider": "cloudflare"}, token=tok)
+            check("POST /api/provider_status reports wrong token",
+                  st == 200 and isinstance(d, dict) and d.get("status") == "wrong_token", (st, d))
+        finally:
+            providers.request_json = saved_req3
+
+        import base64 as _b64
+        saved_raw2 = providers._post_raw
+        try:
+            providers._post_raw = lambda url, data, headers=None, timeout=120, provider_name="x": {"success": True, "result": {"text": "نص عربي"}}
+            st, d = req(port, "POST", "/api/transcribe",
+                        {"audio": _b64.b64encode(b"abc").decode(), "mime": "audio/webm"}, token=tok)
+            check("POST /api/transcribe returns Arabic transcript",
+                  st == 200 and isinstance(d, dict) and d.get("text") == "نص عربي", (st, d))
+        finally:
+            providers._post_raw = saved_raw2
+
+        saved_gen_audio = providers.generate
+        saved_raw3 = providers._post_raw
+        try:
+            providers._post_raw = lambda url, data, headers=None, timeout=120, provider_name="x": {"success": True, "result": {"text": "مرحبا من الصوت"}}
+            seen_audio = []
+
+            def fake_gen_audio(provider, model, messages, tools=None, system="", **kw):
+                seen_audio.append(list(messages))
+                return {"text": "وصلني الصوت", "calls": []}
+
+            providers.generate = fake_gen_audio
+            cfg_a = config.load_config()
+            cfg_a["provider"] = "cloudflare"
+            cfg_a["model"] = providers.CLOUDFLARE_DEFAULT_MODEL
+            config.save_config(cfg_a)
+            e_a = EngineClass(MemoryStore(), lambda ev: None)
+            ra = e_a.chat("", [{"name": "voice.webm", "mime": "audio/webm", "data": _b64.b64encode(b"voice-bytes").decode()}])
+            last_msg = seen_audio[-1][-1] if seen_audio and seen_audio[-1] else {}
+            check("attached audio is transcribed and passed into the chat",
+                  ra.get("reply") == "وصلني الصوت"
+                  and "مرحبا من الصوت" in str(last_msg.get("text") or ""), (ra, last_msg))
+        finally:
+            providers.generate = saved_gen_audio
+            providers._post_raw = saved_raw3
+
+        st, body = req(port, "GET", "/")
+        ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+        check("settings UI has cloudflare account, worker url/auth and default badge",
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 3.5")), st)
+    finally:
+        config.save_config(saved_cfg_cf)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """خادم HTTP المحلي: يقدّم الواجهة وواجهات API للتطبيق."""
 import atexit
+import base64
 import hmac
 import json
 import os
@@ -22,7 +23,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "3.4.0"
+VERSION = "3.5.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -300,6 +301,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    @staticmethod
+    def _public_cfg(cfg):
+        """نسخة آمنة للواجهة: توكن الـWorker لا يرجع أبدًا، بس علامة إنه محفوظ."""
+        out = json.loads(json.dumps(cfg, ensure_ascii=False))
+        w = dict(out.get("worker") or {})
+        w["has_token"] = bool(w.get("token"))
+        w["token"] = ""
+        out["worker"] = w
+        return out
+
     def _state_payload(self):
         if APP.locked:
             return {"locked": True, "version": VERSION}
@@ -311,7 +322,8 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "locked": False,
             "version": VERSION,
-            "cfg": cfg,
+            "cfg": self._public_cfg(cfg),
+            "default_provider": providers.default_provider(cfg),
             "providers": providers.public_providers(),
             "name": APP.engine.display_name(),
             "memory_name": APP.memory.name,
@@ -433,6 +445,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._config(body)
         if path == "/api/models":
             return self._models(body)
+        if path == "/api/provider_status":
+            return self._provider_status(body)
+        if path == "/api/transcribe":
+            return self._transcribe(body)
         if path == "/api/chat":
             res = APP.engine.chat(body.get("text") or "", body.get("files") or [],
                                   mode=body.get("mode") or "")
@@ -469,12 +485,61 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"result": res})
         return self._json({"error": "مسار غير معروف"}, 404)
 
+    def _provider_status(self, body):
+        provider = str(body.get("provider") or "cloudflare").strip()
+        cfg = load_config()
+        if provider == "cloudflare":
+            cf = dict(cfg.get("cloudflare") or {})
+            if body.get("account_id"):
+                cf["account_id"] = str(body.get("account_id") or "").strip()
+            cfg["cloudflare"] = cf
+            if body.get("key"):
+                keys = dict(cfg.get("keys") or {})
+                keys["cloudflare"] = str(body.get("key")).strip()
+                cfg["keys"] = keys
+        elif provider == "worker":
+            w = dict(cfg.get("worker") or {})
+            if body.get("url"):
+                w["url"] = str(body.get("url") or "").strip()
+            if body.get("auth_mode"):
+                mode = str(body.get("auth_mode") or "bearer").strip().lower()
+                w["auth_mode"] = "x-api-key" if mode in ("x-api-key", "x_api_key", "apikey") else "bearer"
+            if body.get("key"):
+                w["token"] = str(body.get("key")).strip()
+            cfg["worker"] = w
+        return self._json(providers.provider_status(cfg, provider))
+
+    def _transcribe(self, body):
+        audio_b64 = body.get("audio") or ""
+        mime = str(body.get("mime") or "audio/webm").strip().lower()
+        if not audio_b64:
+            return self._json({"error": "ما وصل تسجيل صوتي."}, 400)
+        try:
+            data = base64.b64decode(audio_b64)
+        except Exception:
+            return self._json({"error": "التسجيل الصوتي تالف."}, 400)
+        if not data:
+            return self._json({"error": "ما وصل تسجيل صوتي."}, 400)
+        if len(data) > 25 * 1024 * 1024:
+            return self._json({"error": "التسجيل الصوتي كبير جدًا (الحد 25 ميجا)."}, 413)
+        try:
+            text = providers.transcribe_audio(load_config(), data, mime)
+            return self._json({"text": text})
+        except providers.ProviderError as e:
+            return self._json({"error": str(e)})
+
     def _config(self, body):
         cfg = load_config()
+        before_cf = providers.cloudflare_configured(cfg)
+        before_worker = providers.worker_configured(cfg)
         for k in ("provider", "model", "theme", "allow_mouse", "persona", "voice_reply",
                   "monitor", "clipboard_watch", "macros"):
             if k in body:
                 cfg[k] = body[k]
+        if "default_provider" in body:
+            dp = str(body.get("default_provider") or "").strip()
+            if dp == "" or dp in providers.PROVIDERS:
+                cfg["default_provider"] = dp
         if "keys" in body and isinstance(body["keys"], dict):
             keys = dict(cfg.get("keys") or {})
             for pid, val in body["keys"].items():
@@ -482,6 +547,27 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 keys[pid] = str(val).strip()
             cfg["keys"] = keys
+        if "cloudflare" in body and isinstance(body["cloudflare"], dict):
+            cf = dict(cfg.get("cloudflare") or {})
+            src = body["cloudflare"]
+            if "account_id" in src:
+                cf["account_id"] = str(src.get("account_id") or "").strip()
+            if "model" in src:
+                cf["model"] = str(src.get("model") or "").strip()
+            cfg["cloudflare"] = cf
+        if "worker" in body and isinstance(body["worker"], dict):
+            w = dict(cfg.get("worker") or {})
+            src = body["worker"]
+            if "url" in src:
+                w["url"] = str(src.get("url") or "").strip()
+            if "auth_mode" in src:
+                mode = str(src.get("auth_mode") or "bearer").strip().lower()
+                w["auth_mode"] = "x-api-key" if mode in ("x-api-key", "x_api_key", "apikey") else "bearer"
+            if "model" in src:
+                w["model"] = str(src.get("model") or "").strip()
+            if "token" in src and str(src.get("token") or "").strip():
+                w["token"] = str(src.get("token")).strip()
+            cfg["worker"] = w
         if "base_urls" in body and isinstance(body["base_urls"], dict):
             bu = dict(cfg.get("base_urls") or {})
             for k, v in body["base_urls"].items():
@@ -496,20 +582,73 @@ class Handler(BaseHTTPRequestHandler):
             cm = dict(cfg.get("custom_models") or {})
             cm.update(body["custom_models"])
             cfg["custom_models"] = cm
+        now_cf = providers.cloudflare_configured(cfg)
+        now_worker = providers.worker_configured(cfg)
+        explicit_provider = str(body.get("provider") or "").strip()
+        if now_cf and not before_cf:
+            if not cfg.get("default_provider"):
+                cfg["default_provider"] = "cloudflare"
+            if not explicit_provider:
+                cfg["provider"] = "cloudflare"
+                cf_model = str((cfg.get("cloudflare") or {}).get("model") or "").strip()
+                cfg["model"] = str(body.get("model") or "").strip() or cf_model or providers.CLOUDFLARE_DEFAULT_MODEL
+        elif now_worker and not before_worker and not cfg.get("default_provider") and not now_cf:
+            cfg["default_provider"] = "worker"
+            if not explicit_provider:
+                cfg["provider"] = "worker"
+                w_model = str((cfg.get("worker") or {}).get("model") or "").strip()
+                cfg["model"] = str(body.get("model") or "").strip() or w_model
+        if cfg.get("provider") == "cloudflare":
+            cf = dict(cfg.get("cloudflare") or {})
+            if (cfg.get("model") or "").strip():
+                cf["model"] = str(cfg.get("model")).strip()
+            elif str(cf.get("model") or "").strip() or now_cf:
+                cfg["model"] = str(cf.get("model") or "").strip() or providers.CLOUDFLARE_DEFAULT_MODEL
+            cfg["cloudflare"] = cf
+        if cfg.get("provider") == "worker" and (cfg.get("model") or "").strip():
+            w = dict(cfg.get("worker") or {})
+            w["model"] = str(cfg.get("model")).strip()
+            cfg["worker"] = w
         save_config(cfg)
-        return self._json({"ok": True, "cfg": cfg})
+        return self._json({"ok": True, "cfg": self._public_cfg(cfg),
+                           "default_provider": providers.default_provider(cfg)})
 
     def _models(self, body):
         provider = body.get("provider") or "gemini"
         cfg = load_config()
         key = (body.get("key") or "").strip()
-        if not key:
-            key = providers.get_key(cfg, provider)
         base = (body.get("base") or "").strip()
-        if provider == "custom" and not base:
-            base = providers.get_base(cfg, provider)
+        account_id = (body.get("account_id") or "").strip()
+        auth_mode = (body.get("auth_mode") or "").strip().lower()
+        if provider == "cloudflare":
+            cf = dict(cfg.get("cloudflare") or {})
+            if account_id:
+                cf["account_id"] = account_id
+            if body.get("model"):
+                cf["model"] = str(body.get("model") or "").strip()
+            cfg["cloudflare"] = cf
+            if not key:
+                key = providers.get_key(cfg, "cloudflare")
+            base = providers.get_base(cfg, "cloudflare")
+        elif provider == "worker":
+            w = dict(cfg.get("worker") or {})
+            if body.get("url"):
+                w["url"] = str(body.get("url") or "").strip()
+            if auth_mode:
+                w["auth_mode"] = "x-api-key" if auth_mode in ("x-api-key", "x_api_key", "apikey") else "bearer"
+            if key:
+                w["token"] = key
+            cfg["worker"] = w
+            key = providers.get_key(cfg, "worker")
+            base = providers.get_base(cfg, "worker")
+        else:
+            if not key:
+                key = providers.get_key(cfg, provider)
+            if provider == "custom" and not base:
+                base = providers.get_base(cfg, provider)
         try:
-            ms = providers.list_models(provider, key=key, base=base)
+            ms = providers.list_models(provider, key=key, base=base, cfg=cfg,
+                                       account_id=account_id, auth_mode=auth_mode)
             return self._json({"models": ms})
         except providers.ProviderError as e:
             return self._json({"models": [], "error": str(e)})

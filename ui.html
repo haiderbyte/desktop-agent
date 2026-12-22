@@ -79,6 +79,10 @@ textarea#box{min-height:48px;max-height:150px;resize:none;line-height:1.6}
 .provs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .prov{padding:9px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);text-align:center;font-size:13px;cursor:pointer}
 .prov.on{border-color:var(--accent);color:var(--accent)}
+.provBadge{display:inline-block;margin-right:6px;padding:1px 6px;border-radius:999px;font-size:10.5px;border:1px solid var(--accent);color:var(--accent);white-space:nowrap}
+.stDot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-left:6px;vertical-align:middle}
+.stDot.ok{background:var(--ok,#3fb27f)}
+.stDot.bad{background:var(--danger)}
 .themes{display:flex;gap:8px}
 .sw{width:44px;height:44px;border-radius:12px;border:2px solid var(--line);cursor:pointer}
 .sw.on{border-color:var(--accent)}
@@ -255,9 +259,37 @@ canvas.game{background:var(--panel2);border:1px solid var(--line);border-radius:
       <div class="card">
         <h3>المزوّد</h3>
         <div class="provs" id="provs"></div>
+        <div class="row" style="justify-content:space-between;margin-top:8px">
+          <span class="smallText" id="defaultProvMsg"></span>
+          <button id="setDefaultProv" class="small">تعيين كمزوّد افتراضي</button>
+        </div>
         <label id="keyLabel">مفتاح API</label>
         <input id="keyInput" type="password" placeholder="الصق المفتاح هنا" autocomplete="off">
         <div class="hint" id="keyHint"></div>
+        <div id="cfWrap" class="hidden">
+          <label>معرّف حساب Cloudflare (Account ID)</label>
+          <input id="cfAccount" placeholder="معرّف الحساب من لوحة Cloudflare" autocomplete="off">
+          <div class="row" style="justify-content:space-between;margin-top:8px">
+            <span class="smallText" id="cfStatus">الحالة: لم يُفحص بعد</span>
+            <button id="cfCheck" class="small">فحص الاتصال</button>
+          </div>
+          <div class="hint" id="cfHint">صلاحية الرمز المطلوبة: Workers AI — Read/Edit. إذا فشل جلب النماذج تظهر القائمة المقترحة تحت.</div>
+          <div class="hint" id="cfRecommended"></div>
+        </div>
+        <div id="workerWrap" class="hidden">
+          <label>رابط الـWorker</label>
+          <input id="workerUrl" placeholder="https://your-worker.workers.dev/v1" autocomplete="off">
+          <label>نوع الهيدر المرسل مع المفتاح</label>
+          <select id="workerAuth">
+            <option value="bearer">Authorization: Bearer</option>
+            <option value="x-api-key">x-api-key</option>
+          </select>
+          <div class="row" style="justify-content:space-between;margin-top:8px">
+            <span class="smallText" id="workerStatus">الحالة: لم يُفحص بعد</span>
+            <button id="workerCheck" class="small">فحص الاتصال</button>
+          </div>
+          <div class="hint" id="workerHint">كلمة السر/التوكن تتحفظ مشفّرة على جهازك وتُطلب مرة وحدة بس، وتنرسل مع كل طلب للـWorker. ما تظهر مرة ثانية.</div>
+        </div>
         <div id="customBaseWrap" class="hidden">
           <label>رابط المزوّد الخاص (OpenAI-compatible)</label>
           <input id="customBase" placeholder="https://example.com/v1">
@@ -315,7 +347,7 @@ canvas.game{background:var(--panel2);border:1px solid var(--line);border-radius:
       </div>
       <div class="card">
         <h3>حول</h3>
-        <p class="smallText" id="aboutText">DazaiDesktop 3.4 — مساعد سطح مكتب عربي محلي، إعداداتك تُحفظ في %APPDATA%\DazaiDesktop وتبقى بعد التحديث.</p>
+        <p class="smallText" id="aboutText">DazaiDesktop 3.5 — مساعد سطح مكتب عربي محلي، إعداداتك تُحفظ في %APPDATA%\DazaiDesktop وتبقى بعد التحديث.</p>
       </div>
     </section>
   </main>
@@ -396,6 +428,7 @@ async function loadState(){
   S.local = d.local || {};
   S.model = d.cfg.model || '';
   S.provider = d.cfg.provider || 'gemini';
+  S.default_provider = d.default_provider || d.cfg.default_provider || '';
   S.brActive = !!d.browser_active;
   if (!S.cfg.keys) S.cfg.keys = {};
   if (!S.cfg.base_urls) S.cfg.base_urls = {};
@@ -582,6 +615,37 @@ function setupVoice(){
     }
   } catch(e) {}
 }
+var mediaRecorder = null, recChunks = [], recStream = null;
+async function recordAndTranscribe(){
+  try {
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast('تسجيل الصوت غير مدعوم في هذا المتصفح.'); return; }
+    recStream = await navigator.mediaDevices.getUserMedia({audio: true});
+  } catch(e) { toast('ما قدرت أوصل للميكروفون.'); return; }
+  recChunks = [];
+  try { mediaRecorder = new MediaRecorder(recStream); } catch(e) { toast('تسجيل الصوت غير مدعوم.'); return; }
+  mediaRecorder.ondataavailable = function(ev){ if (ev.data && ev.data.size) recChunks.push(ev.data); };
+  mediaRecorder.onstop = function(){
+    try { recStream.getTracks().forEach(function(t){ t.stop(); }); } catch(e) {}
+    var type = (mediaRecorder.mimeType || 'audio/webm').split(';')[0];
+    var blob = new Blob(recChunks, {type: type || 'audio/webm'});
+    var rd = new FileReader();
+    rd.onload = async function(){
+      var res = String(rd.result || '');
+      var b64 = res.slice(res.indexOf(',') + 1);
+      setStatus('يفرّغ الصوت…', true);
+      var d = await post('/api/transcribe', {audio: b64, mime: type || 'audio/webm'});
+      setStatus(S.online ? 'جاهز' : 'بدون إنترنت', false);
+      if (d && d.text) {
+        boxEl.value = (boxEl.value + ' ' + d.text).trim();
+      } else if (d && d.error) {
+        toast(d.error);
+      }
+    };
+    rd.readAsDataURL(blob);
+  };
+  mediaRecorder.start();
+  $('micBtn').textContent = 'إيقاف';
+}
 function speak(text){
   try {
     if (!window.speechSynthesis) return;
@@ -599,11 +663,20 @@ function speak(text){
 function renderProviders(){
   var box = $('provs');
   box.innerHTML = '';
+  var defPid = S.default_provider || (S.cfg && S.cfg.default_provider) || '';
   Object.keys(S.providers).forEach(function(pid){
     var p = S.providers[pid];
     var b = document.createElement('div');
     b.className = 'prov' + (pid === S.provider ? ' on' : '');
-    b.textContent = p.name;
+    var nm = document.createElement('span');
+    nm.textContent = p.name;
+    b.appendChild(nm);
+    if (pid === defPid) {
+      var badge = document.createElement('span');
+      badge.className = 'provBadge';
+      badge.textContent = 'المزوّد الافتراضي';
+      b.appendChild(badge);
+    }
     b.onclick = function(){
       S.provider = pid;
       S.cfg.provider = pid;
@@ -612,31 +685,153 @@ function renderProviders(){
     };
     box.appendChild(b);
   });
+  var dmsg = $('defaultProvMsg');
+  if (dmsg) {
+    var dpName = (S.providers[defPid] || {}).name || defPid || 'Gemini';
+    dmsg.textContent = 'المزوّد الافتراضي الحالي: ' + dpName;
+  }
   fillKey();
+}
+function setStatusDot(elId, status, text){
+  var el = $(elId);
+  if (!el) return;
+  el.textContent = text;
+}
+function cfInitialStatus(){
+  var cf = S.cfg.cloudflare || {};
+  var hasAcc = !!(cf.account_id || '').trim();
+  var hasKey = !!((S.cfg.keys || {}).cloudflare || '').trim();
+  if (!hasAcc) return 'غير مربوط: ما فيه معرّف حساب';
+  if (!hasKey) return 'ما فيه رمز API — اكتب الرمز';
+  return 'جاهز — اضغط فحص الاتصال للتأكد';
+}
+function workerInitialStatus(){
+  var w = S.cfg.worker || {};
+  if (!(w.url || '').trim()) return 'غير مربوط: ما فيه رابط';
+  if (!w.has_token) return 'ما فيه كلمة سر/توكن';
+  return 'جاهز — اضغط فحص الاتصال للتأكد';
+}
+function renderCfRecommended(){
+  var box = $('cfRecommended');
+  if (!box) return;
+  box.innerHTML = '';
+  var rec = [
+    {id:'@cf/google/gemma-4-26b-a4b-it', note:'أدوات + صور، رخيص'},
+    {id:'@cf/moonshotai/kimi-k2.6', note:'أدوات'},
+    {id:'@cf/deepseek-ai/deepseek-v4.1-flash-1017', note:'أدوات'},
+    {id:'@cf/meta/llama-4-scout-17b-16e-instruct', note:'أدوات'},
+    {id:'@cf/zai-org/glm-4.7-flash', note:'أدوات'}
+  ];
+  var lab = document.createElement('div');
+  lab.textContent = 'النماذج المقترحة (اضغط للاختيار):';
+  box.appendChild(lab);
+  rec.forEach(function(m){
+    var c = document.createElement('button');
+    c.type = 'button';
+    c.className = 'small';
+    c.style.margin = '3px';
+    c.textContent = m.id + ' — ' + m.note;
+    c.onclick = function(){
+      var sel = $('modelSelect');
+      var found = false;
+      for (var i = 0; i < sel.options.length; i++) {
+        if (sel.options[i].value === m.id) { found = true; break; }
+      }
+      if (!found) {
+        var o = document.createElement('option');
+        o.value = m.id; o.textContent = m.id + ' — ' + m.note;
+        sel.appendChild(o);
+      }
+      sel.value = m.id;
+      renderCaps();
+    };
+    box.appendChild(c);
+  });
 }
 function fillKey(){
   var p = S.providers[S.provider] || {};
-  $('keyLabel').textContent = 'مفتاح ' + (p.name || S.provider);
-  $('keyInput').value = (S.cfg.keys || {})[S.provider] || '';
+  var isCf = S.provider === 'cloudflare';
+  var isWk = S.provider === 'worker';
+  if (isCf) $('keyLabel').textContent = 'رمز API (Cloudflare API Token)';
+  else if (isWk) $('keyLabel').textContent = 'كلمة السر / التوكن';
+  else $('keyLabel').textContent = 'مفتاح ' + (p.name || S.provider);
+  var kv = (S.cfg.keys || {})[S.provider] || '';
+  if (isWk) kv = '';
+  $('keyInput').value = kv;
   $('keyInput').disabled = !!p.local;
-  $('keyHint').textContent = p.key_url ? ('احصل على المفتاح من: ' + p.key_url) : (p.local ? 'النماذج المحلية ما تحتاج مفتاح.' : '');
+  if (isWk) {
+    var wk = S.cfg.worker || {};
+    $('keyInput').placeholder = wk.has_token ? 'محفوظ مشفّرًا — اكتب جديد للتغيير' : 'الصق كلمة السر/التوكن هنا';
+  } else if (isCf) {
+    $('keyInput').placeholder = 'الصق رمز API هنا';
+  } else {
+    $('keyInput').placeholder = 'الصق المفتاح هنا';
+  }
+  if (isCf) $('keyHint').textContent = 'احصل على الرمز من: ' + (p.key_url || 'https://dash.cloudflare.com/profile/api-tokens');
+  else if (isWk) $('keyHint').textContent = 'الـWorker حقك محمي بمفتاح: التطبيق يرسله مع كل طلب بالهيدر اللي تختاره.';
+  else $('keyHint').textContent = p.key_url ? ('احصل على المفتاح من: ' + p.key_url) : (p.local ? 'النماذج المحلية ما تحتاج مفتاح.' : '');
   var custom = S.provider === 'custom';
   $('customBaseWrap').classList.toggle('hidden', !custom);
-  $('manualWrap').classList.toggle('hidden', !custom);
+  $('manualWrap').classList.toggle('hidden', !(custom || isWk));
+  $('cfWrap').classList.toggle('hidden', !isCf);
+  $('workerWrap').classList.toggle('hidden', !isWk);
   if (custom) $('customBase').value = (S.cfg.base_urls || {}).custom || '';
+  if (isCf) {
+    $('cfAccount').value = (S.cfg.cloudflare || {}).account_id || '';
+    $('cfStatus').textContent = 'الحالة: ' + cfInitialStatus();
+    renderCfRecommended();
+  }
+  if (isWk) {
+    var w = S.cfg.worker || {};
+    $('workerUrl').value = w.url || '';
+    $('workerAuth').value = w.auth_mode || 'bearer';
+    $('workerStatus').textContent = 'الحالة: ' + workerInitialStatus();
+  }
   $('keyHint').style.color = '';
+}
+function applyProviderStatus(prefix, res){
+  if (!res) return;
+  var map = {connected:'متصل', wrong_token:'المفتاح غير صحيح', no_account_id:'ما فيه معرّف حساب', no_token:'ما فيه مفتاح', no_url:'ما فيه رابط', wrong_account:'معرّف الحساب غلط', error:'فيه مشكلة'};
+  var label = map[res.status] || res.status || 'غير معروف';
+  var el = $(prefix + 'Status');
+  if (el) el.textContent = 'الحالة: ' + label + (res.message ? ' — ' + res.message : '');
+}
+async function checkProviderStatus(kind){
+  var body = {provider: kind};
+  var key = $('keyInput').value.trim();
+  if (kind === 'cloudflare') {
+    body.account_id = $('cfAccount').value.trim();
+    if (key) body.key = key;
+  } else if (kind === 'worker') {
+    body.url = $('workerUrl').value.trim();
+    body.auth_mode = $('workerAuth').value;
+    if (key) body.key = key;
+  }
+  $(kind === 'cloudflare' ? 'cfStatus' : 'workerStatus').textContent = 'الحالة: جاري الفحص...';
+  var res = await post('/api/provider_status', body);
+  applyProviderStatus(kind === 'cloudflare' ? 'cf' : 'worker', res);
 }
 async function loadModels(){
   var key = $('keyInput').value.trim();
   var base = S.provider === 'custom' ? $('customBase').value.trim() : '';
+  var body = {provider: S.provider, key: key, base: base};
+  if (S.provider === 'cloudflare') {
+    body.account_id = $('cfAccount').value.trim();
+    if (!key) key = ((S.cfg.keys || {}).cloudflare || '').trim();
+    body.key = key;
+  } else if (S.provider === 'worker') {
+    body.url = $('workerUrl').value.trim();
+    body.auth_mode = $('workerAuth').value;
+  }
   $('modelsMsg').textContent = 'جاري جلب النماذج...';
-  var d = await post('/api/models', {provider: S.provider, key: key, base: base});
+  var d = await post('/api/models', body);
   var sel = $('modelSelect');
   sel.innerHTML = '';
   if (d.error) {
     $('modelsMsg').textContent = d.error;
     $('modelsMsg').style.color = 'var(--danger)';
-    if (S.provider === 'custom') $('manualWrap').classList.remove('hidden');
+    if (S.provider === 'custom' || S.provider === 'worker') $('manualWrap').classList.remove('hidden');
+    if (S.provider === 'cloudflare') renderCfRecommended();
     renderCaps();
     return;
   }
@@ -654,8 +849,9 @@ async function loadModels(){
     sel.appendChild(o);
   });
   if (S.cfg.model && S.models.some(function(m){ return m.id === S.cfg.model; })) sel.value = S.cfg.model;
-  if (S.provider === 'custom' && !S.models.length) $('manualWrap').classList.remove('hidden');
-  $('modelsMsg').textContent = S.models.length ? ('لقيت ' + S.models.length + ' نموذج') : 'ما لقيت نماذج — اكتب الاسم يدويًا للمزوّد الخاص.';
+  if ((S.provider === 'custom' || S.provider === 'worker') && !S.models.length) $('manualWrap').classList.remove('hidden');
+  $('modelsMsg').textContent = S.models.length ? ('لقيت ' + S.models.length + ' نموذج') : 'ما لقيت نماذج — اكتب الاسم يدويًا.';
+  if (S.provider === 'cloudflare') renderCfRecommended();
   $('modelsMsg').style.color = '';
   renderCaps();
 }
@@ -701,7 +897,17 @@ function currentModelValue(){
 }
 async function saveCfg(){
   var keys = {};
-  keys[S.provider] = $('keyInput').value.trim();
+  var keyVal = $('keyInput').value.trim();
+  var workerPayload = {
+    url: $('workerUrl').value.trim(),
+    auth_mode: $('workerAuth').value,
+    model: S.provider === 'worker' ? currentModelValue() : ((S.cfg.worker || {}).model || '')
+  };
+  if (S.provider === 'worker') {
+    if (keyVal) workerPayload.token = keyVal;
+  } else {
+    keys[S.provider] = keyVal;
+  }
   var cfg = {
     provider: S.provider,
     model: currentModelValue(),
@@ -714,10 +920,16 @@ async function saveCfg(){
     keys: keys,
     base_urls: {custom: $('customBase').value.trim()}
   };
+  if (S.provider === 'cloudflare') cfg.cloudflare = {account_id: $('cfAccount').value.trim()};
+  if (S.provider === 'worker') cfg.worker = workerPayload;
+  if (S.cfg.default_provider !== undefined) cfg.default_provider = S.cfg.default_provider;
   var d = await post('/api/config', cfg);
   if (d.cfg) {
     S.cfg = d.cfg;
-    S.provider = d.cfg.provider;
+    S.provider = d.cfg.provider || S.provider;
+    S.default_provider = d.default_provider || d.cfg.default_provider || S.default_provider || '';
+    renderProviders();
+    fillKey();
     updateChatTitle();
     $('savedMsg').textContent = 'تم الحفظ ✓';
     setTimeout(function(){ $('savedMsg').textContent = ''; }, 2000);
@@ -1045,14 +1257,32 @@ function wire(){
   document.addEventListener('drop', function(e){ e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files) readFiles(e.dataTransfer.files); });
 
   $('micBtn').onclick = function(){
-    if (!recognizer) { toast('الصوت غير مدعوم في هذا المتصفح.'); return; }
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop(); $('micBtn').textContent = 'صوت'; return;
+    }
+    if (!recognizer) {
+      recordAndTranscribe();
+      return;
+    }
     if ($('micBtn').textContent === 'إيقاف') { recognizer.stop(); $('micBtn').textContent = 'صوت'; return; }
-    try { recognizer.start(); $('micBtn').textContent = 'إيقاف'; } catch(e) {}
+    try { recognizer.start(); $('micBtn').textContent = 'إيقاف'; } catch(e) { recordAndTranscribe(); }
   };
 
   $('refreshModels').onclick = function(){ loadModels(); };
   $('modelSelect').onchange = renderCaps;
   $('saveCfg').onclick = function(){ saveCfg(); };
+  $('setDefaultProv').onclick = async function(){
+    var d = await post('/api/config', {default_provider: S.provider, provider: S.provider});
+    if (d && d.cfg) {
+      S.cfg = d.cfg;
+      S.default_provider = d.default_provider || d.cfg.default_provider || S.provider;
+      renderProviders();
+      var nm = (S.providers[S.provider] || {}).name || S.provider;
+      toast('صار ' + nm + ' المزوّد الافتراضي.');
+    }
+  };
+  $('cfCheck').onclick = function(){ checkProviderStatus('cloudflare'); };
+  $('workerCheck').onclick = function(){ checkProviderStatus('worker'); };
 
   $('memAddBtn').onclick = async function(){
     var t = $('memAdd').value.trim(); if (!t) return;
