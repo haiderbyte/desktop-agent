@@ -16,7 +16,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install pyinstaller pillow pypdf pywebview pythonnet
+        run: pip install pyinstaller pillow pypdf pywebview pythonnet pystray
 
       - name: Smoke check (headless)
         run: python tests/smoke_check.py
@@ -26,8 +26,11 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed --name DazaiDesktop
           --icon assets/icon.ico
           --add-data "ui.html;."
+          --add-data "float.html;."
           --add-data "assets;assets"
           --hidden-import pypdf
+          --hidden-import pystray
+          --hidden-import pystray._win32
           --collect-all webview
           --hidden-import webview.platforms.edgechromium
           --hidden-import clr
