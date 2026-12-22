@@ -105,10 +105,14 @@ jobs:
 
           n = apply_patch(patch)
           print('Applied files:', n)
-          dp = 'app/desktop.py'
-          dtxt = open(dp, encoding='utf-8').read()
-          if 'def start_mute_hotkey' not in dtxt:
-              dtxt += '\n\n\n' + '''def start_mute_hotkey(callback):
+          PYEOF
+      - name: Append desktop mute hotkey
+        run: |
+          if ! grep -q 'def start_mute_hotkey' app/desktop.py; then
+          cat >> app/desktop.py <<'DSKEOF'
+
+
+          def start_mute_hotkey(callback):
               """Ctrl+Alt+M يكتم أو يشغّل الاستماع للنداء (يا دزاي)."""
               if not IS_WIN:
                   return
@@ -131,11 +135,8 @@ jobs:
                           time.sleep(1)
 
               threading.Thread(target=loop, daemon=True).start()
-          '''.replace('\n              ', '\n').replace('\n          ', '\n')
-              with open(dp, 'w', encoding='utf-8', newline='') as f:
-                  f.write(dtxt)
-          print('desktop mute hotkey ready')
-          PYEOF
+          DSKEOF
+          fi
       - name: Smoke check (headless)
         run: python3 tests/smoke_check.py
       - name: Commit and push
