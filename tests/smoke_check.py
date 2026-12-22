@@ -96,7 +96,7 @@ def main():
     st, d = req(port, "GET", "/api/state", token=tok)
     check("GET /api/state with token -> 200", st == 200 and isinstance(d, dict) and d.get("locked") is False, (st, d))
     check("state includes cfg", st == 200 and isinstance(d, dict) and isinstance(d.get("cfg"), dict))
-    check("app version is 4.0.0", st == 200 and isinstance(d, dict) and d.get("version") == "4.0.0", d.get("version") if isinstance(d, dict) else d)
+    check("app version is 4.1.0", st == 200 and isinstance(d, dict) and d.get("version") == "4.1.0", d.get("version") if isinstance(d, dict) else d)
     st, d = req(port, "GET", "/api/state?t=" + urllib.parse.quote(tok))
     check("token via query param works (used by images)", st == 200, st)
     st, d = req(port, "GET", "/api/poll?since=0")
@@ -657,7 +657,7 @@ def main():
         st, body = req(port, "GET", "/")
         ui_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
         check("settings UI has cloudflare account, worker url/auth and default badge",
-              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 4.0")), st)
+              all(x in ui_text for x in ("cfAccount", "workerUrl", "workerAuth", "المزوّد الافتراضي", "DazaiDesktop 4.1")), st)
     finally:
         config.save_config(saved_cfg_cf)
 
@@ -1033,11 +1033,11 @@ def main():
     check("main UI injects v3.7 layer after v3.6",
           "ui_v36.js" in main_ui37 and "ui_v37.js" in main_ui37
           and main_ui37.index("ui_v36.js") < main_ui37.index("ui_v37.js"), st)
-    check("main UI about text bumped to 4.0 and not 3.8",
-          "DazaiDesktop 4.0" in main_ui37 and "DazaiDesktop 3.8" not in main_ui37, st)
+    check("main UI about text bumped to 4.1 and not 3.8",
+          "DazaiDesktop 4.1" in main_ui37 and "DazaiDesktop 3.8" not in main_ui37, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 about override bumped to 4.0", st == 200 and "DazaiDesktop 4.0" in v34_text37, st)
+    check("v3.4 about override bumped to 4.1", st == 200 and "DazaiDesktop 4.1" in v34_text37, st)
     st, body = req(port, "GET", "/float")
     float_text37 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v37 after ui_v36",
@@ -1406,12 +1406,12 @@ def main():
     check("main UI injects v3.9 layer after v3.7",
           "ui_v37.js" in main_ui39 and "ui_v39.js" in main_ui39
           and main_ui39.index("ui_v37.js") < main_ui39.index("ui_v39.js"), st)
-    check("main UI about text bumped to 4.0",
-          "DazaiDesktop 4.0" in main_ui39 and "DazaiDesktop 3.8" not in main_ui39, st)
+    check("main UI about text bumped to 4.1",
+          "DazaiDesktop 4.1" in main_ui39 and "DazaiDesktop 3.8" not in main_ui39, st)
     st, body = req(port, "GET", "/assets/ui_v34.js")
     v34_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
-    check("v3.4 slash menu includes the /مهارة command and version 4.0",
-          st == 200 and "/مهارة" in v34_39 and "DazaiDesktop 4.0" in v34_39, st)
+    check("v3.4 slash menu includes the /مهارة command and version 4.1",
+          st == 200 and "/مهارة" in v34_39 and "DazaiDesktop 4.1" in v34_39, st)
     st, body = req(port, "GET", "/float")
     float_39 = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
     check("/float loads ui_v39 after ui_v37",
@@ -1818,18 +1818,128 @@ def main():
                              "dd40FallbackCard", "dd40FbProvider", "dd40FbModel", "dd40FbUrl",
                              "dd40FbAuth", "dd40FbKey", "فحص الاتصال", "أعلى", "أسفل",
                              "المزوّدون البدلاء", "مشاريعي", "/api/projects", "/api/fallbacks",
-                             "DD40", "4.0.0", "Worker ثانٍ")), st)
+                             "DD40", "4.1.0", "Worker ثانٍ")), st)
     st, body = req(port, "GET", "/")
     main_ui40 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
     check("main UI injects v4.0 layer after v3.9",
           "ui_v39.js" in main_ui40 and "ui_v40.js" in main_ui40
           and main_ui40.index("ui_v39.js") < main_ui40.index("ui_v40.js"), st)
-    check("main UI about text bumped to 4.0 (v4.0 layer sets it)",
-          "DazaiDesktop 4.0" in v40_text, st)
+    check("main UI about text bumped to 4.1 (v4.0 layer sets it)",
+          "DazaiDesktop 4.1" in v40_text, st)
     st, d = req(port, "GET", "/api/tools", token=tok)
     names40 = [t.get("name") for t in ((d or {}).get("tools") or [])]
     check("tools catalogue includes the v4.0 project tools",
           all(x in names40 for x in ("read_project_files", "build_project")), names40)
+
+
+    # --- v4.1: البحث الموثوق متعدد المصادر ---
+    from app.engine import SYSTEM_PROMPT as _sysp41  # noqa: E402
+    check("v4.1 system prompt explains web_search, rich chat cards/options and «مو متأكد»",
+          all(x in _sysp41 for x in ("web_search", "مو متأكد", "```card", "```options",
+                                      "Markdown", "اذكر", "تختلف")), _sysp41[-500:])
+    from app import websearch as ws_mod  # noqa: E402
+    saved_ws_get = ws_mod._http_get
+    try:
+        def _fake_ws_get(url, timeout=12, max_bytes=700000, headers=None, data=None):
+            if "html.duckduckgo.com" in url:
+                return ('<a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.com%2Fa">دليل التطبيق</a>'
+                        '<a class="result__snippet">مقتطف ألف</a>'
+                        '<a class="result__a" href="https://example.org/b">مراجعة باء</a>'
+                        '<a class="result__snippet">مقتطف باء</a>')
+            if "bing.com" in url:
+                raise RuntimeError("blocked")
+            if "wikipedia.org/w/api.php" in url:
+                return json.dumps({"query": {"search": [
+                    {"title": "اختبار", "snippet": "عنوان من ويكيبيديا"}]}}, ensure_ascii=False)
+            if "wikipedia.org/wiki" in url:
+                return ("<html><head><title>اختبار</title></head><body><p>"
+                        "النسخة 4.1.0 صدرت في 2026 ونص مشترك عن التطبيق العربي الويب.</p>"
+                        "<script>var secret = 1;</script></body></html>")
+            if "example.com/a" in url:
+                return ("<html><body><p>النسخة 4.1.0 صدرت في 2026 بسعر 100 دولار. "
+                        "نص مشترك عن التطبيق العربي الويب.</p><script>var x=1;</script></body></html>")
+            if "example.org/b" in url:
+                return ("<html><body><p>النسخة 4.1.0 صدرت في 2026 بسعر 120 دولار. "
+                        "نص مشترك عن التطبيق العربي الويب.</p></body></html>")
+            return ""
+
+        ws_mod._http_get = _fake_ws_get
+        ws_out = ws_mod.search("نسخة التطبيق", max_sources=3)
+        check("v4.1 web search returns numbered sources with links and opened content",
+              "[1]" in ws_out and "[2]" in ws_out and "الرابط:" in ws_out
+              and "المحتوى:" in ws_out and ("ويكيبيديا" in ws_out or "Wikipedia" in ws_out)
+              and "تم اقتصار" not in ws_out, ws_out[:300])
+        check("v4.1 web search compares sources (agreement/unique numbers) and strips scripts",
+              "ملاحظة المقارنة:" in ws_out and ("تتفق" in ws_out or "تختلف" in ws_out or "متقاربة" in ws_out)
+              and "أرقام وردت في مصدر واحد" in ws_out and "var secret" not in ws_out, ws_out[-300:])
+        ws_tool_out = tools_mod.execute("web_search", {"query": "نسخة التطبيق", "max_sources": 2}, {})
+        check("v4.1 web_search tool returns the formatted multi-source brief",
+              "[1]" in ws_tool_out and "ملاحظة المقارنة" in ws_tool_out, ws_tool_out[:200])
+        check("v4.1 web_search registered with Arabic meta as read-only and preview",
+              any(t.get("name") == "web_search" for t in tools_mod.TOOLS)
+              and tools_mod.TOOL_META.get("web_search", {}).get("name") == "بحث موثوق في الويب"
+              and tools_mod.TOOL_META.get("web_search", {}).get("badge") == "قراءة فقط"
+              and "web_search" not in tools_mod.DESTRUCTIVE_TOOLS
+              and "بحث موثوق في الويب عن:" in tools_mod.preview("web_search", {"query": "سعر الذهب"}),
+              tools_mod.TOOL_META.get("web_search"))
+        check("v4.1 web search extracts readable text from HTML",
+              "النسخة 4.1.0" in ws_mod.extract_text("<html><body><p>النسخة 4.1.0</p><script>x</script></body></html>")
+              and "x" not in ws_mod.extract_text("<html><body><p>نص</p><script>x</script></body></html>").replace("نص", ""),
+              ws_mod.extract_text("<html><body><p>نص</p><script>x</script></body></html>"))
+
+        def _offline_get(*a, **k):
+            raise RuntimeError("offline")
+
+        ws_mod._http_get = _offline_get
+        offline_out = tools_mod.execute("web_search", {"query": "أي شيء"}, {})
+        check("v4.1 web search offline error is plain Arabic",
+              "ما قدرت أبحث" in offline_out, offline_out[:160])
+    finally:
+        ws_mod._http_get = saved_ws_get
+
+    # --- v4.1: حجم الخط وإعدادات الشات الغني ---
+    saved_cfg_41 = config.load_config()
+    try:
+        cfg41 = config.load_config()
+        check("v4.1 font_size defaults to 15", cfg41.get("font_size") == 15, cfg41.get("font_size"))
+        st, d = req(port, "POST", "/api/config", {"font_size": 40}, token=tok)
+        check("v4.1 POST /api/config clamps font_size to 24",
+              st == 200 and config.load_config().get("font_size") == 24,
+              config.load_config().get("font_size"))
+        st, d = req(port, "POST", "/api/config", {"font_size": 8}, token=tok)
+        check("v4.1 POST /api/config clamps font_size to 12",
+              st == 200 and config.load_config().get("font_size") == 12,
+              config.load_config().get("font_size"))
+        st, d = req(port, "POST", "/api/config", {"font_size": 18}, token=tok)
+        st_s, ds = req(port, "GET", "/api/state", token=tok)
+        check("v4.1 POST /api/config saves font_size and state exposes it",
+              st == 200 and isinstance(d, dict) and (d.get("cfg") or {}).get("font_size") == 18
+              and st_s == 200 and (ds.get("cfg") or {}).get("font_size") == 18,
+              (d.get("cfg", {}).get("font_size") if isinstance(d, dict) else None))
+    finally:
+        config.save_config(saved_cfg_41)
+
+    # --- v4.1: طبقة الواجهة (Markdown + بطاقات/خيارات + حجم الخط) ---
+    st, body = req(port, "GET", "/assets/ui_v41.js")
+    v41_text = body if isinstance(body, str) else (body.decode("utf-8", "ignore") if isinstance(body, bytes) else "")
+    check("v4.1 UI layer served (rich markdown, JSON cards/options, font size)",
+          st == 200 and all(x in v41_text for x in
+                            ("dd41-md", "mdRender", "renderCard", "renderOptions", "renderTable",
+                             "dd41-code", "dd41-copy", "dd41-card", "dd41-opts", "options", "card",
+                             "dd41FontRange", "dd41FontVal", "applyFontSize", "font_size",
+                             "/api/config", "DD41", "4.1.0")), st)
+    check("v4.1 UI keeps node HTML escaped and renders markdown safely",
+          "function esc(" in v41_text and "function inlineFmt(" in v41_text
+          and "textContent" in v41_text and "tryJson" in v41_text, "markdown safety")
+    st, body = req(port, "GET", "/")
+    main_ui41 = body if isinstance(body, str) else body.decode("utf-8", "ignore")
+    check("main UI injects v4.1 layer after v4.0",
+          "ui_v40.js" in main_ui41 and "ui_v41.js" in main_ui41
+          and main_ui41.index("ui_v40.js") < main_ui41.index("ui_v41.js"), st)
+    check("main UI about text shows DazaiDesktop 4.1", "DazaiDesktop 4.1" in main_ui41, st)
+    st, d = req(port, "GET", "/api/tools", token=tok)
+    names41 = [t.get("name") for t in ((d or {}).get("tools") or [])]
+    check("tools catalogue includes web_search", "web_search" in names41, names41)
 
     # --- ملف المنفذ والرابط ---
     import agent  # noqa: E402

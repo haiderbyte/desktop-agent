@@ -212,6 +212,11 @@ TOOLS = [
         "description": "ابني لي مشروع: ينشئ مجلد مشروع جديد بهيكل جاهز (صفحة HTML/JS أو أداة Python CLI أو واجهة ويب بدون React) من وصف، ثم يطلب موافقة المستخدم على كتابة كل ملف على حدة.",
         "parameters": _schema({"name": S, "description": S, "kind": S}, ["name", "description"]),
     },
+    {
+        "name": "web_search",
+        "description": "بحث موثوق في الويب: يبحث في عدة نتائج، يفتح أهم المصادر ويقرأ محتواها، ويعيدها مرقّمة مع ملاحظات اتفاق/اختلاف. استخدمه لأي معلومة حالية أو تحتاج تأكيدًا (أسعار، إصدارات، أخبار، مواعيد، قوانين، حقائق) قبل الرد، واذكر مصدر كل معلومة في جوابك.",
+        "parameters": _schema({"query": S, "max_sources": N}, ["query"]),
+    },
 ]
 
 # جدول البيانات الوصفية الوحيد لكل أداة: الاسم العربي، الشارة، والوصف القصير.
@@ -427,6 +432,12 @@ TOOL_META = {
         "description": "ينشئ مجلد مشروع جديد بهيكل جاهز من وصفك (صفحة HTML/JS، أداة Python CLI، أو واجهة ويب بدون React) ثم يعرض كتابة كل ملف بموافقة مستقلة.",
         "short": "إنشاء مشروع جديد بهيكل جاهز",
     },
+    "web_search": {
+        "name": "بحث موثوق في الويب",
+        "badge": "قراءة فقط",
+        "description": "يبحث في عدة نتائج من أكثر من مصدر، يفتح أهم الصفحات ويقرأ محتواها، ويعيد المصادر مرقّمة مع ملاحظات اتفاق واختلاف ليقتبس المساعد كل معلومة بمصدرها.",
+        "short": "بحث في عدة مصادر مع مقارنة",
+    },
 }
 
 
@@ -508,6 +519,8 @@ TOOL_NAMES = {t["name"] for t in TOOLS}
 
 def preview(name, a):
     a = a or {}
+    if name == "web_search":
+        return "بحث موثوق في الويب عن: " + str(a.get("query") or "")[:300]
     if name == "read_project_files":
         p = str(a.get("project") or a.get("name") or "")
         if a.get("file"):
@@ -1073,6 +1086,14 @@ def execute(name, a, ctx=None):
     ctx = ctx or {}
     a = a or {}
     try:
+        if name == "web_search":
+            from app import websearch
+            try:
+                return websearch.search(str(a.get("query") or ""), a.get("max_sources") or 3)
+            except websearch.SearchError as e:
+                return str(e)
+            except Exception as e:
+                return "ما قدرت أبحث الآن. تأكد من الاتصال وجرّب مرة ثانية. (%s)" % str(e)[:80]
         if name == "read_project_files":
             store = ctx.get("projects")
             if store is None:

@@ -31,7 +31,7 @@ ASSETS_DIR = os.path.join(HERE, "assets")
 USER_HOME = os.path.expanduser("~")
 
 DEFAULT_CONFIG = {
-    "version": 4,
+    "version": 5,
     "provider": "gemini",
     "model": "",
     "keys": {},
@@ -40,6 +40,7 @@ DEFAULT_CONFIG = {
     "worker": {"url": "", "auth_mode": "bearer", "model": "", "token": ""},
     "fallbacks": [],
     "projects_dir": "",
+    "font_size": 15,
     "base_urls": {"custom": ""},
     "custom_models": {},
     "theme": "dazai",

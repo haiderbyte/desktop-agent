@@ -26,7 +26,7 @@ from app.engine import Engine
 from app.memory import MemoryStore
 from app.telegram_bot import TelegramBot
 
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 
 # سكربت صغير يُدسّ في صفحة الواجهة وقت التقديم: يقرأ رمز الجلسة من شريحة الرابط (#t=...)
 # ويضيفه لكل طلب API — الرمز ما يظهر أبدًا في نص الصفحة نفسها.
@@ -453,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra_tag += '\n<script src="/assets/ui_v37.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v39.js"></script>'
                 extra_tag += '\n<script src="/assets/ui_v40.js"></script>'
+                extra_tag += '\n<script src="/assets/ui_v41.js"></script>'
                 if "</body>" in page:
                     page = page.replace("</body>", extra_tag + "\n</body>", 1)
                 else:
@@ -708,11 +709,16 @@ class Handler(BaseHTTPRequestHandler):
                   "monitor", "clipboard_watch", "wake_word", "wake_muted", "downloads_watch",
                   "tray", "proactive", "proactive_interval", "gaming_mode",
                   "skill_single_approval", "sound_events", "onboarding_done", "macros",
-                  "projects_dir"):
+                  "projects_dir", "font_size"):
             if k in body:
                 cfg[k] = body[k]
         if "projects_dir" in cfg:
             cfg["projects_dir"] = str(cfg.get("projects_dir") or "").strip()
+        try:
+            fs = int(cfg.get("font_size") or 15)
+        except Exception:
+            fs = 15
+        cfg["font_size"] = max(12, min(24, fs))
         try:
             pi = int(cfg.get("proactive_interval") or 60)
         except Exception:
