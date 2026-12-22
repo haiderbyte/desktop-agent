@@ -1,0 +1,51 @@
+name: Apply v3.8 patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch payload branch
+        run: |
+          git fetch origin v38-payload
+          git checkout origin/v38-payload -- .v38payload
+          git show origin/v38-payload:.github/workflows/apply-v38.yml > /tmp/apply-v38.yml
+          cp /tmp/apply-v38.yml .github/workflows/apply-v38.yml
+          git fetch origin main:refs/remotes/origin/main
+      - name: Check out v38 asset sources
+        run: |
+          mkdir -p /tmp/v38payload
+          for f in patch.b64 mascot_think.jpg surp_1.bin surp_rem.bin laugh_L1.bin laugh_L2.bin laugh_L3a.bin laugh_L3b.bin laugh_L4a.bin laugh_L4b1.bin laugh_L4b2.bin; do
+            git show origin/v38-payload:.v38payload/$f > .v38payload/$f
+          done
+      - name: Apply v3.8 patch
+        run: |
+          echo "e7a58e37152238a970638241815db88e5eaac8e8e79eb1f027b8753951ecc329  .v38payload/patch.b64" | sha256sum -c -
+          gunzip -c .v38payload/patch.b64 > /tmp/v38.patch
+          git apply --verbose /tmp/v38.patch
+          cp .v38payload/mascot_think.jpg assets/mascot_think.jpg
+          cat .v38payload/surp_1.bin .v38payload/surp_rem.bin > assets/mascot_surprised.jpg
+          cat .v38payload/laugh_L1.bin .v38payload/laugh_L2.bin .v38payload/laugh_L3a.bin .v38payload/laugh_L3b.bin .v38payload/laugh_L4a.bin .v38payload/laugh_L4b1.bin .v38payload/laugh_L4b2.bin > assets/mascot_laugh.jpg
+          echo "58ec510ae5e7aac8e0b1a8d2a05271d9fd2b45d74541f9d93a1cdb01e948169f  assets/mascot_think.jpg" | sha256sum -c -
+          echo "f26d4816ce6354f19bb590b82188e915610e2290a077571388f581dfc8626609  assets/mascot_surprised.jpg" | sha256sum -c -
+          echo "c0046f12bf5cb42a371cea42613438890a1fc298b95c5c8294e4e21b388c53ff  assets/mascot_laugh.jpg" | sha256sum -c -
+      - name: Smoke check
+        run: python3 tests/smoke_check.py
+      - name: Commit and push to main
+        run: |
+          find . -name __pycache__ -type d -prune -exec rm -rf {} +
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git reset --soft origin/main
+          git rm -r --cached --ignore-unmatch .v38payload .github/workflows/apply-v38.yml
+          git commit -m "Release 3.8.0: think/surprised/laugh character expressions"
+          git push origin HEAD:main
