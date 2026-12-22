@@ -1,0 +1,114 @@
+name: Apply 3.6 proactive patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify and apply patch
+        run: |
+          python3 - <<'PYEOF'
+          import base64, gzip, hashlib, os, re, sys
+
+          want = {1: 'cc082bf513f063d5', 2: '22baa27b713a6cfa', 3: 'ba793f867e09e8c1'}
+          parts = []
+          for i in range(1, 4):
+              txt = open('tools36b/pro.c%d' % i, encoding='utf-8').read().strip()
+              got = hashlib.sha256(txt.encode()).hexdigest()[:16]
+              if got != want[i]:
+                  print('CHUNK %d HASH MISMATCH: %s != %s (len %d)' % (i, got, want[i], len(txt)))
+                  sys.exit(1)
+              parts.append(txt)
+          b64 = ''.join(parts)
+          if hashlib.sha256(b64.encode()).hexdigest() != '7fb666a7d5eeaf1d4a2f6fc9771d3d73f1d411d7dba6b212a1182bb7ab688364':
+              print('TOTAL HASH MISMATCH')
+              sys.exit(1)
+          gz = base64.b64decode(b64)
+          if hashlib.sha256(gz).hexdigest() != 'ebcb25bfdb41c950fa8dc206e6d6e5f891313dc7d788bd31f3d0d14a84f05b6e':
+              print('GZIP HASH MISMATCH')
+              sys.exit(1)
+          patch = gzip.decompress(gz).decode('utf-8')
+          print('Patch bytes:', len(patch.encode('utf-8')))
+
+          def apply_patch(text, root='.'):
+              lines = text.splitlines(keepends=True)
+              i = 0
+              files = 0
+              while i < len(lines):
+                  line = lines[i]
+                  if line.startswith('--- '):
+                      oldf = line[4:].strip().split('\t')[0]
+                      newf = lines[i+1][4:].strip().split('\t')[0]
+                      i += 2
+                      hunks = []
+                      while i < len(lines) and lines[i].startswith('@@'):
+                          header = lines[i]
+                          i += 1
+                          hl = []
+                          while i < len(lines) and not lines[i].startswith('@@') and not lines[i].startswith('--- '):
+                              hl.append(lines[i])
+                              i += 1
+                          hunks.append((header, hl))
+                      rel = newf[2:] if newf.startswith('b/') else newf
+                      target = os.path.join(root, rel)
+                      if oldf == '/dev/null':
+                          content = ''.join(l[1:] for l in hl if l.startswith('+'))
+                          os.makedirs(os.path.dirname(target) or '.', exist_ok=True)
+                          with open(target, 'w', encoding='utf-8', newline='') as f:
+                              f.write(content)
+                      else:
+                          with open(target, encoding='utf-8') as f:
+                              orig = f.read().splitlines(keepends=True)
+                          out = []
+                          cur = 0
+                          for header, hl in hunks:
+                              m = re.match(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', header)
+                              start = int(m.group(1)) - 1
+                              while cur < start:
+                                  out.append(orig[cur])
+                                  cur += 1
+                              for l in hl:
+                                  tag = l[0]
+                                  body = l[1:]
+                                  if tag == ' ':
+                                      out.append(orig[cur])
+                                      cur += 1
+                                  elif tag == '-':
+                                      cur += 1
+                                  elif tag == '+':
+                                      out.append(body)
+                          while cur < len(orig):
+                              out.append(orig[cur])
+                              cur += 1
+                          with open(target, 'w', encoding='utf-8', newline='') as f:
+                              f.write(''.join(out))
+                      files += 1
+                  else:
+                      i += 1
+              return files
+
+          n = apply_patch(patch)
+          print('Applied files:', n)
+          PYEOF
+      - name: Smoke check (headless)
+        run: python3 tests/smoke_check.py
+      - name: Commit and push
+        run: |
+          find . -name __pycache__ -type d -prune -exec rm -rf {} +
+          git config user.name "pally"
+          git config user.email "pally@users.noreply.github.com"
+          git rm -r tools36b
+          git add -A
+          git commit -m "v3.6.0: proactive mode (AYO-style) + Gaming Mode"
+          git push origin HEAD:main
